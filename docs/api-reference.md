@@ -12,7 +12,10 @@
 | `metric` | `"cosine" \| "dot" \| "l2"` | `"cosine"` | Distance metric. |
 | `quantization` | `"sq8" \| "bq1" \| "pq8" \| "f16"` | `"sq8"` | On-disk vector compression format. |
 | `maxCacheBytes` | `number` | `134217728` (128 MiB) / `25165824` (24 MiB on Workers) | Bounded LRU cache for directories and blocks. |
-| `readOnly` | `boolean` | `false` | Disables `upsert`, `delete`, and `compact`. |
+| `readOnly` | `boolean` | `false` | Disables `upsert`, `queueUpsert`, `flush`, `delete`, and `compact`. |
+| `compactionThreshold` | `number` | `16` | Delta segment count threshold triggering best-effort auto-compaction on `upsert`. |
+| `autoCompact` | `boolean` | `true` | Automatically compact when `delta_segments.len() > compactionThreshold`. |
+| `writeBatchSize` | `number` | `0` | Buffer size for `queueUpsert()` before auto-flushing a single `.bidx` segment (`0` = flush immediately). |
 
 ---
 
@@ -22,21 +25,39 @@
 Loads `format.json` and `manifests/head.json` (or initializes a new index if empty and writable).
 
 ### `index.upsert(docs: Document[]) -> UpsertResult`
-Writes a new immutable `.bidx` delta segment to S3/R2 and atomically advances `manifests/head.json` via `If-Match`.
+Writes a new immutable `.bidx` delta segment to S3/R2 and atomically advances `manifests/head.json` via `If-Match`. When `autoCompact` is `true` and delta count exceeds `compactionThreshold`, performs best-effort compaction and sets `compacted: true`.
 ```typescript
 interface Document {
   id: string;
-  text?: string;
+  text?: string;                    // Legacy single-field text (mapped to field "text")
+  fields?: Record<string, string>;  // Multi-field BM25F text (e.g. { title, body })
   vector?: Float32Array | number[];
   metadata?: Record<string, string | number | boolean | string[]>;
 }
+
+interface UpsertResult {
+  generation: number;
+  segmentKey: string;
+  docsIndexed: number;
+  totalDocs: number;
+  compacted: boolean;
+}
 ```
+
+### `index.queueUpsert(docs: Document[]) -> UpsertResult | null`
+Buffers documents client-side and flushes automatically into one `.bidx` segment once buffered count reaches `writeBatchSize` (or immediately if `writeBatchSize === 0`). Returns `null` when still buffering.
+
+### `index.flush() -> UpsertResult`
+Flushes all buffered documents from `queueUpsert()` into a single delta segment (safe no-op if buffer is empty).
+
+### `index.pendingCount() -> number`
+Returns the number of documents currently buffered by `queueUpsert()`.
 
 ### `index.delete(ids: string[]) -> DeleteResult`
 Appends matching internal doc IDs to a new RoaringBitmap tombstone object and CAS-updates `head.json`.
 
 ### `index.search(query: SearchQuery) -> SearchHit[]`
-Executes keyword-only, vector-only, or hybrid search via parallel HTTP `Range` GETs.
+Executes keyword-only (multi-field BM25F with Porter stemming, prefix/wildcard, Damerau-Levenshtein fuzzy matching, and `<mark>` snippets), vector-only, or hybrid search via parallel HTTP `Range` GETs.
 ```typescript
 interface SearchQuery {
   text?: string;
@@ -46,6 +67,10 @@ interface SearchQuery {
   nprobe?: number;                  // IVF clusters to probe (default: 8)
   fusion?: { mode: "rrf"; k?: number } | { mode: "weighted"; alpha: number };
   includeMetadata?: boolean;        // default: true
+  fieldWeights?: Record<string, number>; // overrides default { title: 3.0, body: 1.0, text: 1.0 }
+  prefixMatching?: boolean;         // default: true (also supports trailing `*` wildcards)
+  fuzzyMaxEdits?: number;           // Damerau-Levenshtein distance (default: 1; 0 disables)
+  includeSnippets?: boolean;        // default: true (`<mark>...</mark>` window)
 }
 
 interface SearchHit {
@@ -54,6 +79,7 @@ interface SearchHit {
   bm25Score?: number;
   vectorScore?: number;
   metadata?: Record<string, unknown>;
+  snippet?: string;
 }
 ```
 
@@ -92,8 +118,10 @@ idx = open_index(bucket="s3://bucket/kb", dimensions=1536)
 hits = idx.search(text="rust wasm", vector=query_np_array, top_k=10)
 ```
 
-### Go
+### Go (`github.com/berkormanli/buckseek/bindings/go`)
 ```go
+import "github.com/berkormanli/buckseek/bindings/go"
+
 idx, err := buckseek.OpenIndex(ctx, buckseek.Config{Bucket: "s3://bucket/kb", Dimensions: 1536})
 hits, err := idx.Search(ctx, buckseek.Query{Text: "rust wasm", Vector: vec, TopK: 10})
 ```

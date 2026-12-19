@@ -1,0 +1,17 @@
+{
+  "name": "@buckseek/native-linux-arm64-gnu",
+  "version": "0.1.0",
+  "description": "Prebuilt Buckseek native addon for Linux arm64 (glibc)",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/berkormanli/buckseek.git",
+    "directory": "packages/native/npm/linux-arm64-gnu"
+  },
+  "os": ["linux"],
+  "cpu": ["arm64"],
+  "libc": ["glibc"],
+  "main": "buckseek.linux-arm64-gnu.node",
+  "files": ["buckseek.linux-arm64-gnu.node"],
+  "publishConfig": { "access": "public" }
+}

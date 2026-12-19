@@ -16,13 +16,40 @@ importers:
 
   packages/buckseek:
     dependencies:
-      '@buckseek/native':
-        specifier: workspace:*
-        version: link:../native
       '@buckseek/wasm':
         specifier: workspace:*
         version: link:../wasm
+    optionalDependencies:
+      '@buckseek/native':
+        specifier: workspace:*
+        version: link:../native
 
-  packages/native: {}
+  packages/native:
+    optionalDependencies:
+      '@buckseek/native-darwin-arm64':
+        specifier: workspace:*
+        version: link:npm/darwin-arm64
+      '@buckseek/native-darwin-x64':
+        specifier: workspace:*
+        version: link:npm/darwin-x64
+      '@buckseek/native-linux-arm64-gnu':
+        specifier: workspace:*
+        version: link:npm/linux-arm64-gnu
+      '@buckseek/native-linux-x64-gnu':
+        specifier: workspace:*
+        version: link:npm/linux-x64-gnu
+      '@buckseek/native-win32-x64-msvc':
+        specifier: workspace:*
+        version: link:npm/win32-x64-msvc
+
+  packages/native/npm/darwin-arm64: {}
+
+  packages/native/npm/darwin-x64: {}
+
+  packages/native/npm/linux-arm64-gnu: {}
+
+  packages/native/npm/linux-x64-gnu: {}
+
+  packages/native/npm/win32-x64-msvc: {}
 
   packages/wasm: {}

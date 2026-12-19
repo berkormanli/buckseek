@@ -56,6 +56,32 @@ export class Index {
     }
   }
 
+  async queueUpsert(docs) {
+    try {
+      const raw = await this._handle.queueUpsert(JSON.stringify(normalizeDocs(docs)));
+      return raw == null ? null : JSON.parse(raw);
+    } catch (e) {
+      throw wrapError(e);
+    }
+  }
+
+  async flush() {
+    try {
+      const raw = await this._handle.flush();
+      return JSON.parse(raw);
+    } catch (e) {
+      throw wrapError(e);
+    }
+  }
+
+  async pendingCount() {
+    try {
+      return await this._handle.pendingCount();
+    } catch (e) {
+      throw wrapError(e);
+    }
+  }
+
   async delete(ids) {
     try {
       const raw = await this._handle.delete(JSON.stringify(ids));

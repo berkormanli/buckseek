@@ -59,7 +59,11 @@ impl Codebook {
             .ok_or_else(|| BuckseekError::InvalidFormat("invalid cbook metric".into()))?;
         let dimensions = u32::from_le_bytes(body[8..12].try_into().unwrap());
         let count = u32::from_le_bytes(body[12..16].try_into().unwrap()) as usize;
-        let expected_bytes = 16 + count * dimensions as usize * 4;
+        let expected_bytes = count
+            .checked_mul(dimensions as usize)
+            .and_then(|v| v.checked_mul(4))
+            .and_then(|v| v.checked_add(16))
+            .ok_or_else(|| BuckseekError::CorruptBlock("cbook size overflow".into()))?;
         if body.len() != expected_bytes {
             return Err(BuckseekError::CorruptBlock("cbook centroid payload size mismatch".into()));
         }

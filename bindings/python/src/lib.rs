@@ -45,6 +45,21 @@ impl PyIndex {
                 _ => Quantization::Sq8,
             });
         }
+        if let Some(ro) = val.get("readOnly").and_then(|v| v.as_bool()) {
+            cfg = cfg.read_only(ro);
+        }
+        if let Some(mc) = val.get("maxCacheBytes").and_then(|v| v.as_u64()) {
+            cfg = cfg.max_cache_bytes(mc as usize);
+        }
+        if let Some(ct) = val.get("compactionThreshold").and_then(|v| v.as_u64()) {
+            cfg = cfg.compaction_threshold(ct as usize);
+        }
+        if let Some(ac) = val.get("autoCompact").and_then(|v| v.as_bool()) {
+            cfg = cfg.auto_compact(ac);
+        }
+        if let Some(wb) = val.get("writeBatchSize").and_then(|v| v.as_u64()) {
+            cfg = cfg.write_batch_size(wb as usize);
+        }
         let rt = Runtime::new().map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
         let idx = rt
             .block_on(open_uri(cfg))
@@ -62,6 +77,31 @@ impl PyIndex {
         let res = self
             .rt
             .block_on(guard.upsert(&docs))
+            .map_err(|e| PyRuntimeError::new_err(format!("{}: {e}", e.code())))?;
+        serde_json::to_string(&res).map_err(|e| PyRuntimeError::new_err(e.to_string()))
+    }
+
+    fn queue_upsert(&self, docs_json: String) -> PyResult<Option<String>> {
+        let docs: Vec<Document> = serde_json::from_str(&docs_json)
+            .map_err(|e| PyRuntimeError::new_err(format!("ERR_INVALID_QUERY: {e}")))?;
+        let mut guard = self.inner.lock().unwrap();
+        match self
+            .rt
+            .block_on(guard.queue_upsert(&docs))
+            .map_err(|e| PyRuntimeError::new_err(format!("{}: {e}", e.code())))?
+        {
+            Some(res) => Ok(Some(
+                serde_json::to_string(&res).map_err(|e| PyRuntimeError::new_err(e.to_string()))?,
+            )),
+            None => Ok(None),
+        }
+    }
+
+    fn flush(&self) -> PyResult<String> {
+        let mut guard = self.inner.lock().unwrap();
+        let res = self
+            .rt
+            .block_on(guard.flush())
             .map_err(|e| PyRuntimeError::new_err(format!("{}: {e}", e.code())))?;
         serde_json::to_string(&res).map_err(|e| PyRuntimeError::new_err(e.to_string()))
     }

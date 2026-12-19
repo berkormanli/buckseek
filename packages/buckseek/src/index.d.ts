@@ -16,11 +16,16 @@ export interface IndexConfig {
   quantization?: Quantization;
   maxCacheBytes?: number;
   readOnly?: boolean;
+  compactionThreshold?: number;
+  autoCompact?: boolean;
+  writeBatchSize?: number;
+  forceBackend?: "native" | "wasm";
 }
 
 export interface Document {
   id: string;
   text?: string;
+  fields?: Record<string, string>;
   vector?: Float32Array | number[];
   metadata?: Record<string, string | number | boolean | string[]>;
 }
@@ -33,6 +38,10 @@ export interface SearchQuery {
   nprobe?: number;
   fusion?: { mode: "rrf"; k?: number } | { mode: "weighted"; alpha: number };
   includeMetadata?: boolean;
+  fieldWeights?: Record<string, number>;
+  prefixMatching?: boolean;
+  fuzzyMaxEdits?: number;
+  includeSnippets?: boolean;
 }
 
 export interface SearchHit {
@@ -41,6 +50,7 @@ export interface SearchHit {
   bm25Score?: number;
   vectorScore?: number;
   metadata?: Record<string, unknown>;
+  snippet?: string;
 }
 
 export interface UpsertResult {
@@ -48,6 +58,7 @@ export interface UpsertResult {
   segmentKey: string;
   docsIndexed: number;
   totalDocs: number;
+  compacted: boolean;
 }
 
 export interface DeleteResult {
@@ -73,6 +84,9 @@ export class BuckseekError extends Error {
 export class Index {
   readonly backend: "native" | "wasm";
   upsert(docs: Document[]): Promise<UpsertResult>;
+  queueUpsert(docs: Document[]): Promise<UpsertResult | null>;
+  flush(): Promise<UpsertResult>;
+  pendingCount(): Promise<number>;
   delete(ids: string[]): Promise<DeleteResult>;
   search(query: SearchQuery): Promise<SearchHit[]>;
   refresh(): Promise<boolean>;

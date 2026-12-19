@@ -1,0 +1,169 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-native:
+    name: Build (${{ matrix.pkg }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            rust_target: aarch64-apple-darwin
+            pkg: darwin-arm64
+            node_file: buckseek.darwin-arm64.node
+            archive_ext: tar.gz
+          - os: macos-13
+            rust_target: x86_64-apple-darwin
+            pkg: darwin-x64
+            node_file: buckseek.darwin-x64.node
+            archive_ext: tar.gz
+          - os: ubuntu-latest
+            rust_target: x86_64-unknown-linux-gnu
+            pkg: linux-x64-gnu
+            node_file: buckseek.linux-x64-gnu.node
+            archive_ext: tar.gz
+          - os: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-gnu
+            pkg: linux-arm64-gnu
+            node_file: buckseek.linux-arm64-gnu.node
+            archive_ext: tar.gz
+          - os: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            pkg: win32-x64-msvc
+            node_file: buckseek.win32-x64-msvc.node
+            archive_ext: zip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.rust_target }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build buckseek-napi, buckseek-ffi, buckseek-cli
+        run: cargo build --release --target ${{ matrix.rust_target }} -p buckseek-napi -p buckseek-ffi -p buckseek-cli
+      - name: Stage native .node addon
+        run: node packages/native/stage.mjs --target ${{ matrix.rust_target }} --dest dist-node/${{ matrix.pkg }}
+      - name: Upload .node artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: node-${{ matrix.pkg }}
+          path: dist-node/${{ matrix.pkg }}/${{ matrix.node_file }}
+      - name: Package CLI + FFI (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist-release/bin dist-release/lib dist-release/include
+          cp target/${{ matrix.rust_target }}/release/buckseek dist-release/bin/
+          cp target/${{ matrix.rust_target }}/release/libbuckseek_ffi.* dist-release/lib/
+          cp crates/buckseek-ffi/include/buckseek.h dist-release/include/
+          tar -czf buckseek-${{ matrix.pkg }}.tar.gz -C dist-release .
+      - name: Package CLI + FFI (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-release/bin, dist-release/lib, dist-release/include | Out-Null
+          Copy-Item target/${{ matrix.rust_target }}/release/buckseek.exe dist-release/bin/
+          Copy-Item target/${{ matrix.rust_target }}/release/buckseek_ffi.* dist-release/lib/
+          Copy-Item crates/buckseek-ffi/include/buckseek.h dist-release/include/
+          Compress-Archive -Path dist-release/* -DestinationPath buckseek-${{ matrix.pkg }}.zip
+      - name: Upload CLI + FFI archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.pkg }}
+          path: buckseek-${{ matrix.pkg }}.${{ matrix.archive_ext }}
+
+  publish-npm:
+    name: Build WASM & Publish npm Packages
+    needs: build-native
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: https://registry.npmjs.org
+      - name: Download prebuilt .node binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: node-*
+          path: downloaded-nodes
+      - name: Place .node binaries into platform packages
+        run: |
+          for pkg in darwin-arm64 darwin-x64 linux-x64-gnu linux-arm64-gnu win32-x64-msvc; do
+            cp downloaded-nodes/node-${pkg}/* packages/native/npm/${pkg}/
+          done
+      - name: Build @buckseek/wasm
+        run: |
+          pnpm install --no-frozen-lockfile
+          pnpm --filter @buckseek/wasm build
+      - name: Sync package versions to git tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          node -e '
+            const fs = require("fs");
+            const v = process.argv[1];
+            const files = [
+              "packages/buckseek/package.json",
+              "packages/wasm/package.json",
+              "packages/native/package.json",
+              "packages/native/npm/darwin-arm64/package.json",
+              "packages/native/npm/darwin-x64/package.json",
+              "packages/native/npm/linux-x64-gnu/package.json",
+              "packages/native/npm/linux-arm64-gnu/package.json",
+              "packages/native/npm/win32-x64-msvc/package.json",
+            ];
+            for (const f of files) {
+              const p = JSON.parse(fs.readFileSync(f, "utf8"));
+              p.version = v;
+              fs.writeFileSync(f, JSON.stringify(p, null, 2) + "\n");
+            }
+          ' "$VERSION"
+      - name: Publish packages via pnpm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          for pkg in darwin-arm64 darwin-x64 linux-x64-gnu linux-arm64-gnu win32-x64-msvc; do
+            pnpm --filter @buckseek/native-${pkg} publish --access public --no-git-checks
+          done
+          pnpm --filter @buckseek/native publish --access public --no-git-checks
+          pnpm --filter @buckseek/wasm publish --access public --no-git-checks
+          pnpm --filter buckseek publish --access public --no-git-checks
+
+  github-release:
+    name: Create GitHub Release
+    needs: build-native
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist-archives
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist-archives/*
+          generate_release_notes: true

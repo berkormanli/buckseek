@@ -2,6 +2,28 @@
   "name": "@buckseek/native",
   "version": "0.1.0",
   "description": "Buckseek native NAPI-RS addon for Node, Bun, and Deno",
+  "license": "MIT OR Apache-2.0",
+  "homepage": "https://github.com/berkormanli/buckseek",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/berkormanli/buckseek.git",
+    "directory": "packages/native"
+  },
+  "keywords": [
+    "search",
+    "napi",
+    "native",
+    "bm25f",
+    "vector",
+    "s3",
+    "r2"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "./index.js",
   "types": "./index.d.ts",
   "scripts": {
@@ -11,5 +33,12 @@
     "index.js",
     "index.d.ts",
     "*.node"
-  ]
+  ],
+  "optionalDependencies": {
+    "@buckseek/native-darwin-arm64": "workspace:*",
+    "@buckseek/native-darwin-x64": "workspace:*",
+    "@buckseek/native-linux-x64-gnu": "workspace:*",
+    "@buckseek/native-linux-arm64-gnu": "workspace:*",
+    "@buckseek/native-win32-x64-msvc": "workspace:*"
+  }
 }

@@ -151,7 +151,7 @@
           <div class="cap-cell">
             <div class="kicker">01 · Hybrid Ranking</div>
             <h3>BM25F + IVF-ANN with RRF</h3>
-            <p>Combines exact Unicode keyword scoring (delta-varint posting lists) with quantized vector similarity fused via Reciprocal Rank Fusion (<code>k=60</code>) or weighted sum, pre-filtered by <code>RoaringBitmap</code> metadata indexes.</p>
+            <p>Combines multi-field BM25F scoring (Porter stemming, prefix/wildcard, typo tolerance, and <code>&lt;mark&gt;</code> snippets) with quantized vector similarity fused via RRF (<code>k=60</code>) or weighted sum, pre-filtered by <code>RoaringBitmap</code> metadata indexes.</p>
           </div>
           <div class="cap-cell">
             <div class="kicker">02 · Storage Layout</div>
@@ -161,7 +161,7 @@
           <div class="cap-cell">
             <div class="kicker">03 · Concurrency</div>
             <h3>Lock-free <code>If-Match</code> CAS writes</h3>
-            <p>Upserts append immutable delta segments under <code>segments/delta/</code> and commit via optimistic ETag compare-and-swap on <code>manifests/head.json</code>. Deletions use RoaringBitmap tombstones reclaimed on <code>compact()</code>.</p>
+            <p>Upserts append immutable delta segments under <code>segments/delta/</code> and commit via optimistic ETag compare-and-swap on <code>manifests/head.json</code>, with client-side write batching (<code>queueUpsert</code> / <code>flush</code>) and threshold-triggered auto-compaction.</p>
           </div>
           <div class="cap-cell">
             <div class="kicker">04 · Portability</div>
@@ -290,10 +290,12 @@ with open_index(bucket="s3://bucket/kb", dimensions=1536) as idx:
           <div role="tabpanel" aria-labelledby="tab-go" hidden="until-found">
             <div class="panel-inner code-panel">
               <div class="code-header">
-                <span>main.go · Go (CGO buckseek-ffi)</span>
+                <span>main.go · github.com/berkormanli/buckseek/bindings/go</span>
                 <button type="button" class="copy-btn" data-copy>Copy</button>
               </div>
-              <pre><code>idx, err := buckseek.OpenIndex(ctx, buckseek.Config{
+              <pre><code>import "github.com/berkormanli/buckseek/bindings/go"
+
+idx, err := buckseek.OpenIndex(ctx, buckseek.Config{
     Bucket:     "s3://bucket/kb",
     Dimensions: 1536,
     Metric:     "cosine",
@@ -431,11 +433,11 @@ hits, err := idx.Search(ctx, buckseek.Query{
             <span>local verification · rust / pnpm / go / python</span>
             <button type="button" class="copy-btn" data-copy>Copy</button>
           </div>
-          <pre><code># 1. Rust core, storage, query, CAS &amp; recall@10 tests
-cargo test --workspace
+          <pre><code># 1. Rust core, proptest fuzzing, CAS &amp; recall@10 tests
+cargo test --workspace --all-features
 
-# 2. TypeScript SDK (native NAPI + WASM mock R2Bucket)
-pnpm install &amp;&amp; pnpm --filter buckseek test
+# 2. TypeScript SDK (Node.js 22 + Bun)
+pnpm install &amp;&amp; pnpm --filter buckseek test &amp;&amp; pnpm --filter buckseek test:bun
 
 # 3. Go CGO &amp; Python FFI suites
 cd bindings/go &amp;&amp; go test -v ./...

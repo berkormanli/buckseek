@@ -154,12 +154,14 @@ async fn test_local_fs_persistence_and_compaction() {
             Document {
                 id: "fs-1".into(),
                 text: Some("local filesystem atomic CAS persistence".into()),
+                fields: None,
                 vector: Some(vec![1.0; 16]),
                 metadata: Some(m1),
             },
             Document {
                 id: "fs-2".into(),
                 text: Some("temporary document to remove".into()),
+                fields: None,
                 vector: Some(vec![-1.0; 16]),
                 metadata: Some(m2),
             },
@@ -206,6 +208,7 @@ async fn test_real_http_range_server_and_304_refresh() {
             Document {
                 id: format!("h-{i}"),
                 text: Some(format!("buckseek http range cdn document {i} sqlite r2")),
+                fields: None,
                 vector: Some((0..16).map(|d| if d == i % 16 { 1.0 } else { 0.05 }).collect()),
                 metadata: Some(m),
             }
@@ -243,6 +246,7 @@ async fn test_real_http_range_server_and_304_refresh() {
         .upsert(&[Document {
             id: "h-new".into(),
             text: Some("freshly published cdn update".into()),
+            fields: None,
             vector: Some(vec![0.5; 16]),
             metadata: None,
         }])
@@ -255,6 +259,7 @@ async fn test_real_http_range_server_and_304_refresh() {
         .upsert(&[Document {
             id: "nope".into(),
             text: None,
+            fields: None,
             vector: None,
             metadata: None,
         }])
@@ -293,6 +298,7 @@ async fn test_all_quantizations_and_metrics() {
                 docs.push(Document {
                     id: format!("q-{i}"),
                     text: Some(format!("quant {quant:?} metric {metric:?} doc {i}")),
+                    fields: None,
                     vector: Some(v),
                     metadata: None,
                 });

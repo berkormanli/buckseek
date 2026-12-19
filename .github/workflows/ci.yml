@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust + Fuzz + WASM Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Run Rust workspace tests (incl. proptest decoder fuzzing)
+        run: cargo test --workspace --all-features
+      - name: Verify wasm32-unknown-unknown compilation
+        run: |
+          cargo check --target wasm32-unknown-unknown \
+            -p buckseek-core \
+            -p buckseek-storage \
+            -p buckseek-index \
+            -p buckseek-query \
+            -p buckseek-wasm
+      - name: Compile benchmarks
+        run: cargo bench --no-run
+
+  js-node-and-bun:
+    name: JS SDK (Node 22 + Bun)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - uses: oven-sh/setup-bun@v2
+      - name: Install JS workspace dependencies
+        run: pnpm install --no-frozen-lockfile
+      - name: Build WASM and native NAPI packages
+        run: |
+          pnpm --filter @buckseek/wasm build
+          pnpm --filter @buckseek/native build
+      - name: Run TS SDK tests on Node 22
+        run: pnpm --filter buckseek test
+      - name: Run TS SDK tests on Bun
+        run: pnpm --filter buckseek test:bun
+
+  go:
+    name: Go SDK (CGO)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Build buckseek-ffi
+        run: cargo build --release -p buckseek-ffi
+      - name: Run Go tests
+        working-directory: bindings/go
+        run: go test -v ./...
+
+  python:
+    name: Python SDK (FFI)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build buckseek-ffi
+        run: cargo build --release -p buckseek-ffi
+      - name: Install test dependencies
+        run: python -m pip install pytest numpy
+      - name: Run Python tests
+        env:
+          PYTHONPATH: bindings/python/python
+        run: pytest bindings/python/tests -v
+
+  minio-s3-integration:
+    name: Live MinIO S3 Crash & Concurrency
+    runs-on: ubuntu-latest
+    services:
+      minio:
+        image: bitnamilegacy/minio:2025.5.24
+        env:
+          MINIO_ROOT_USER: minioadmin
+          MINIO_ROOT_PASSWORD: minioadmin
+          MINIO_DEFAULT_BUCKETS: buckseek-dev
+        ports:
+          - 9000:9000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Wait for MinIO and default bucket readiness
+        run: |
+          for i in $(seq 1 40); do
+            if curl -sf http://127.0.0.1:9000/minio/health/ready >/dev/null; then
+              code=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:9000/buckseek-dev)
+              if [ "$code" != "404" ]; then
+                exit 0
+              fi
+            fi
+            sleep 0.5
+          done
+          echo "MinIO bucket buckseek-dev did not become ready in time" >&2
+          exit 1
+      - name: Run live MinIO S3 integration tests
+        env:
+          AWS_ACCESS_KEY_ID: minioadmin
+          AWS_SECRET_ACCESS_KEY: minioadmin
+          AWS_REGION: us-east-1
+          AWS_ALLOW_HTTP: "true"
+          BUCKSEEK_TEST_ENDPOINT: http://127.0.0.1:9000
+          BUCKSEEK_TEST_BUCKET: buckseek-dev
+        run: cargo test -p buckseek --features s3,http --test minio_integration -- --nocapture

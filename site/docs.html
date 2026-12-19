@@ -88,6 +88,7 @@
         <li><a href="#runtimes">Runtime &amp; Deploy Guides</a></li>
         <li><a href="#local-dev">Local Dev &amp; Testing</a></li>
         <li><a href="#errors">Error Handling</a></li>
+        <li><a href="#stability">Stability &amp; Limits</a></li>
         <li><a href="#specs">Specification Links</a></li>
       </ul>
     </nav>
@@ -104,6 +105,7 @@
           <li><a href="#runtimes">Runtime &amp; Deploy Guides</a></li>
           <li><a href="#local-dev">Local Dev &amp; Testing</a></li>
           <li><a href="#errors">Error Handling</a></li>
+          <li><a href="#stability">Stability &amp; Limits</a></li>
           <li><a href="#specs">Specification Links</a></li>
         </ul>
       </details>
@@ -149,19 +151,26 @@
             <span>toolchains &amp; packages</span>
             <button type="button" class="copy-btn" data-copy>Copy</button>
           </div>
-          <pre><code># Rust target for Cloudflare Workers / WASM
-rustup target add wasm32-unknown-unknown
+          <pre><code># Node.js / Bun / Deno (prebuilt native addons + WASM fallback)
+pnpm add buckseek
+# or with Bun:
+bun add buckseek
 
-# TypeScript / NAPI / WASM workspace (pnpm)
+# Rust
+cargo add buckseek
+
+# Go CGO binding
+go get github.com/berkormanli/buckseek/bindings/go
+
+# Python (PyO3 / Maturin wheel, or ctypes FFI bridge)
+pip install buckseek
+
+# Building from source in this repo:
+rustup target add wasm32-unknown-unknown
 pnpm install
 pnpm --filter @buckseek/native build
 pnpm --filter @buckseek/wasm build
-
-# Go CGO shared library
-cargo build --release -p buckseek-ffi
-
-# Python (PyO3 / Maturin wheel, or ctypes FFI bridge via target/release/libbuckseek_ffi)
-cd bindings/python &amp;&amp; maturin develop --release</code></pre>
+cargo build --release -p buckseek-ffi</code></pre>
         </div>
       </section>
 
@@ -259,7 +268,25 @@ const hits = await index.search({
                 <th><code>readOnly</code></th>
                 <td data-label="Type"><code>boolean</code></td>
                 <td data-label="Default"><code>false</code></td>
-                <td data-label="Description">Disables <code>upsert</code>, <code>delete</code>, and <code>compact</code>.</td>
+                <td data-label="Description">Disables <code>upsert</code>, <code>queueUpsert</code>, <code>flush</code>, <code>delete</code>, and <code>compact</code>.</td>
+              </tr>
+              <tr>
+                <th><code>compactionThreshold</code></th>
+                <td data-label="Type"><code>number</code></td>
+                <td data-label="Default"><code>16</code></td>
+                <td data-label="Description">Delta segment count threshold that triggers best-effort auto-compaction on <code>upsert</code>.</td>
+              </tr>
+              <tr>
+                <th><code>autoCompact</code></th>
+                <td data-label="Type"><code>boolean</code></td>
+                <td data-label="Default"><code>true</code></td>
+                <td data-label="Description">Enable automatic compaction when delta segments exceed <code>compactionThreshold</code>.</td>
+              </tr>
+              <tr>
+                <th><code>writeBatchSize</code></th>
+                <td data-label="Type"><code>number</code></td>
+                <td data-label="Default"><code>0</code></td>
+                <td data-label="Description">Client-side buffer size for <code>queueUpsert()</code> before auto-flushing (<code>0</code> = immediate).</td>
               </tr>
             </tbody>
           </table>
@@ -288,7 +315,22 @@ const hits = await index.search({
               <tr>
                 <th><code>index.upsert(docs)</code></th>
                 <td data-label="Returns"><code>UpsertResult</code></td>
-                <td data-label="Behavior">Writes immutable <code>.bidx</code> delta segment and atomically advances <code>head.json</code> via <code>If-Match</code>.</td>
+                <td data-label="Behavior">Writes immutable <code>.bidx</code> delta segment, CAS-advances <code>head.json</code>, and auto-compacts above threshold.</td>
+              </tr>
+              <tr>
+                <th><code>index.queueUpsert(docs)</code></th>
+                <td data-label="Returns"><code>UpsertResult | null</code></td>
+                <td data-label="Behavior">Buffers documents until reaching <code>writeBatchSize</code>, then flushes into one segment.</td>
+              </tr>
+              <tr>
+                <th><code>index.flush()</code></th>
+                <td data-label="Returns"><code>UpsertResult</code></td>
+                <td data-label="Behavior">Flushes all buffered documents from <code>queueUpsert()</code> (no-op when empty).</td>
+              </tr>
+              <tr>
+                <th><code>index.pendingCount()</code></th>
+                <td data-label="Returns"><code>number</code></td>
+                <td data-label="Behavior">Number of documents currently buffered for write batching.</td>
               </tr>
               <tr>
                 <th><code>index.delete(ids)</code></th>
@@ -369,6 +411,30 @@ const hits = await index.search({
                 <td data-label="Default"><code>true</code></td>
                 <td data-label="Description">Include stored JSON metadata objects in each returned <code>SearchHit</code>.</td>
               </tr>
+              <tr>
+                <th><code>fieldWeights</code></th>
+                <td data-label="Type"><code>Record&lt;string, number&gt;?</code></td>
+                <td data-label="Default"><code>{ title: 3, body: 1, text: 1 }</code></td>
+                <td data-label="Description">Per-field BM25F weight overrides applied at query time.</td>
+              </tr>
+              <tr>
+                <th><code>prefixMatching</code></th>
+                <td data-label="Type"><code>boolean</code></td>
+                <td data-label="Default"><code>true</code></td>
+                <td data-label="Description">Expand prefixes (length ≥ 3) and explicit trailing <code>*</code> wildcards via FST.</td>
+              </tr>
+              <tr>
+                <th><code>fuzzyMaxEdits</code></th>
+                <td data-label="Type"><code>number</code></td>
+                <td data-label="Default"><code>1</code></td>
+                <td data-label="Description">Max Damerau-Levenshtein edit distance for typo tolerance (<code>0</code> disables).</td>
+              </tr>
+              <tr>
+                <th><code>includeSnippets</code></th>
+                <td data-label="Type"><code>boolean</code></td>
+                <td data-label="Default"><code>true</code></td>
+                <td data-label="Description">Return highlighted <code>&lt;mark&gt;…&lt;/mark&gt;</code> excerpt windows on keyword/hybrid hits.</td>
+              </tr>
             </tbody>
           </table>
         </div>
@@ -414,20 +480,24 @@ const hits = await index.search({
           <pre><code># Optional local S3/MinIO endpoint
 docker run -d --name buckseek-minio -p 9000:9000 \
   -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
-  quay.io/minio/minio server /data
+  -e MINIO_DEFAULT_BUCKETS=buckseek-dev \
+  bitnamilegacy/minio:2025.5.24
 
 export BUCKSEEK_TEST_ENDPOINT="http://127.0.0.1:9000"
 export BUCKSEEK_TEST_BUCKET="buckseek-dev"
 export AWS_ACCESS_KEY_ID="minioadmin"
 export AWS_SECRET_ACCESS_KEY="minioadmin"
+export AWS_REGION="us-east-1"
+export AWS_ALLOW_HTTP="true"
 
-# Core + WASM target check + benchmarks
-cargo test --workspace
+# Core + proptest fuzzing + WASM target check + benchmarks
+cargo test --workspace --all-features
 cargo check --target wasm32-unknown-unknown -p buckseek-core -p buckseek-storage -p buckseek-index -p buckseek-query -p buckseek-wasm
 cargo bench -p buckseek-core --no-run
 
-# SDK suites
+# SDK suites (Node 22 + Bun + Go + Python)
 pnpm --filter buckseek test
+pnpm --filter buckseek test:bun
 cd bindings/go &amp;&amp; go test -v ./...
 PYTHONPATH=bindings/python/python pytest bindings/python/tests -v</code></pre>
         </div>
@@ -471,9 +541,21 @@ PYTHONPATH=bindings/python/python pytest bindings/python/tests -v</code></pre>
         </div>
       </section>
 
+      <section id="stability" class="doc-section" tabindex="-1">
+        <h2>Stability &amp; Known Limits</h2>
+        <p>Buckseek is currently <strong>pre-1.0 (<code>0.1.0</code>) / alpha</strong>. Wire Format v1 is verified in CI across Rust (with <code>proptest</code> decoder fuzzing), Node 22, Bun, Cloudflare Workers WASM, Go, Python, and live MinIO S3 integration tests. Minor API changes may occur before <code>1.0.0</code>.</p>
+        <ul>
+          <li><strong>Batch-oriented writes:</strong> Use <code>queueUpsert()</code> / <code>flush()</code> for high-frequency ingestion so small writes coalesce into fewer delta segments.</li>
+          <li><strong>Fuzzy/prefix scan cost:</strong> FST prefix and Damerau-Levenshtein fuzzy scans run per field; keep <code>fuzzyMaxEdits</code> at <code>1</code> on very large vocabularies.</li>
+          <li><strong>English stemmer:</strong> Built-in Porter-style stemming targets English ASCII tokens while preserving short tokens, digit-containing identifiers (<code>r2</code>, <code>s3</code>, <code>sq8</code>), and non-ASCII text.</li>
+          <li><strong>Read-only HTTP/WASM transports:</strong> Static HTTP/CDN stores reject writes with <code>ERR_READ_ONLY</code>; Workers isolates default to a 24 MiB LRU cache.</li>
+          <li><strong>Best-effort auto-compaction:</strong> Under concurrent CAS races, the upsert stays committed with <code>compacted: false</code> and a later write retries compaction.</li>
+        </ul>
+      </section>
+
       <section id="specs" class="doc-section" tabindex="-1">
         <h2>Architecture &amp; Specification Links</h2>
-        <p>Full engineering specifications live under <code>docs/</code> in the repository.</p>
+        <p>Full engineering specifications and release history live in the repository.</p>
         <div class="spec-links">
           <a class="spec-link" href="https://github.com/berkormanli/buckseek/blob/main/docs/wire-format-v1.md" target="_blank" rel="noopener noreferrer">
             <strong>Wire Format v1 ↗</strong>
@@ -487,9 +569,9 @@ PYTHONPATH=bindings/python/python pytest bindings/python/tests -v</code></pre>
             <strong>API Reference ↗</strong>
             <span>Unified cross-language contract for TS, Rust, Python, and Go.</span>
           </a>
-          <a class="spec-link" href="https://github.com/berkormanli/buckseek/blob/main/docs/development-guide.md" target="_blank" rel="noopener noreferrer">
-            <strong>Development Guide ↗</strong>
-            <span>Toolchain setup, MinIO testing, and request-count budgets.</span>
+          <a class="spec-link" href="https://github.com/berkormanli/buckseek/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">
+            <strong>Changelog ↗</strong>
+            <span>Release history, BM25F/compaction features, and fixes.</span>
           </a>
         </div>
       </section>

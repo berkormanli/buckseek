@@ -1,0 +1,16 @@
+{
+  "name": "@buckseek/native-win32-x64-msvc",
+  "version": "0.1.0",
+  "description": "Prebuilt Buckseek native addon for Windows x64 (MSVC)",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/berkormanli/buckseek.git",
+    "directory": "packages/native/npm/win32-x64-msvc"
+  },
+  "os": ["win32"],
+  "cpu": ["x64"],
+  "main": "buckseek.win32-x64-msvc.node",
+  "files": ["buckseek.win32-x64-msvc.node"],
+  "publishConfig": { "access": "public" }
+}

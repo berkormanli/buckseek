@@ -52,7 +52,12 @@ pub fn encode_postings(postings: &[(u32, u32)]) -> Vec<u8> {
 
 pub fn decode_postings(data: &[u8]) -> Result<Vec<(u32, u32)>> {
     let mut pos = 0usize;
-    let count = decode_varint(data, &mut pos)? as usize;
+    let count = usize::try_from(decode_varint(data, &mut pos)?)
+        .map_err(|_| BuckseekError::CorruptBlock("posting count overflow".into()))?;
+    let max_possible = data.len().saturating_sub(pos) / 2;
+    if count > max_possible {
+        return Err(BuckseekError::CorruptBlock("posting count exceeds payload".into()));
+    }
     let mut out = Vec::with_capacity(count);
     let mut prev_id = 0u32;
     for _ in 0..count {

@@ -1,3 +1,3 @@
-module github.com/buckseek/buckseek-go
+module github.com/berkormanli/buckseek/bindings/go
 
 go 1.23

@@ -16,20 +16,24 @@ import (
 )
 
 type Config struct {
-	Bucket        string `json:"bucket,omitempty"`
-	Endpoint      string `json:"endpoint,omitempty"`
-	Dimensions    int    `json:"dimensions,omitempty"`
-	Metric        string `json:"metric,omitempty"`
-	Quantization  string `json:"quantization,omitempty"`
-	MaxCacheBytes int    `json:"maxCacheBytes,omitempty"`
-	ReadOnly      bool   `json:"readOnly,omitempty"`
+	Bucket              string `json:"bucket,omitempty"`
+	Endpoint            string `json:"endpoint,omitempty"`
+	Dimensions          int    `json:"dimensions,omitempty"`
+	Metric              string `json:"metric,omitempty"`
+	Quantization        string `json:"quantization,omitempty"`
+	MaxCacheBytes       int    `json:"maxCacheBytes,omitempty"`
+	ReadOnly            bool   `json:"readOnly,omitempty"`
+	CompactionThreshold int    `json:"compactionThreshold,omitempty"`
+	AutoCompact         *bool  `json:"autoCompact,omitempty"`
+	WriteBatchSize      int    `json:"writeBatchSize,omitempty"`
 }
 
 type Document struct {
-	ID       string         `json:"id"`
-	Text     string         `json:"text,omitempty"`
-	Vector   []float32      `json:"vector,omitempty"`
-	Metadata map[string]any `json:"metadata,omitempty"`
+	ID       string            `json:"id"`
+	Text     string            `json:"text,omitempty"`
+	Fields   map[string]string `json:"fields,omitempty"`
+	Vector   []float32         `json:"vector,omitempty"`
+	Metadata map[string]any    `json:"metadata,omitempty"`
 }
 
 type Fusion struct {
@@ -39,13 +43,17 @@ type Fusion struct {
 }
 
 type Query struct {
-	Text            string         `json:"text,omitempty"`
-	Vector          []float32      `json:"vector,omitempty"`
-	Filter          map[string]any `json:"filter,omitempty"`
-	TopK            int            `json:"topK,omitempty"`
-	Nprobe          int            `json:"nprobe,omitempty"`
-	Fusion          *Fusion        `json:"fusion,omitempty"`
-	IncludeMetadata *bool          `json:"includeMetadata,omitempty"`
+	Text            string             `json:"text,omitempty"`
+	Vector          []float32          `json:"vector,omitempty"`
+	Filter          map[string]any     `json:"filter,omitempty"`
+	TopK            int                `json:"topK,omitempty"`
+	Nprobe          int                `json:"nprobe,omitempty"`
+	Fusion          *Fusion            `json:"fusion,omitempty"`
+	IncludeMetadata *bool              `json:"includeMetadata,omitempty"`
+	FieldWeights    map[string]float32 `json:"fieldWeights,omitempty"`
+	PrefixMatching  *bool              `json:"prefixMatching,omitempty"`
+	FuzzyMaxEdits   *uint8             `json:"fuzzyMaxEdits,omitempty"`
+	IncludeSnippets *bool              `json:"includeSnippets,omitempty"`
 }
 
 type SearchHit struct {
@@ -54,6 +62,7 @@ type SearchHit struct {
 	BM25Score   *float32       `json:"bm25Score,omitempty"`
 	VectorScore *float32       `json:"vectorScore,omitempty"`
 	Metadata    map[string]any `json:"metadata,omitempty"`
+	Snippet     string         `json:"snippet,omitempty"`
 }
 
 type UpsertResult struct {
@@ -61,6 +70,7 @@ type UpsertResult struct {
 	SegmentKey  string `json:"segmentKey"`
 	DocsIndexed int    `json:"docsIndexed"`
 	TotalDocs   uint64 `json:"totalDocs"`
+	Compacted   bool   `json:"compacted"`
 }
 
 type DeleteResult struct {
@@ -148,6 +158,28 @@ func (idx *Index) Upsert(_ context.Context, docs []Document) (*UpsertResult, err
 	defer C.free(unsafe.Pointer(cDocs))
 	var res UpsertResult
 	if err := parseEnvelope(C.buckseek_upsert(idx.handle, cDocs), &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (idx *Index) QueueUpsert(_ context.Context, docs []Document) (*UpsertResult, error) {
+	b, err := json.Marshal(docs)
+	if err != nil {
+		return nil, err
+	}
+	cDocs := C.CString(string(b))
+	defer C.free(unsafe.Pointer(cDocs))
+	var res *UpsertResult
+	if err := parseEnvelope(C.buckseek_queue_upsert(idx.handle, cDocs), &res); err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+func (idx *Index) Flush(_ context.Context) (*UpsertResult, error) {
+	var res UpsertResult
+	if err := parseEnvelope(C.buckseek_flush(idx.handle), &res); err != nil {
 		return nil, err
 	}
 	return &res, nil

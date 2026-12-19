@@ -270,6 +270,15 @@ fn parse_config(config_json: &str) -> BResult<IndexConfig> {
     if let Some(mc) = val.get("maxCacheBytes").and_then(|v| v.as_u64()) {
         cfg = cfg.max_cache_bytes(mc as usize);
     }
+    if let Some(ct) = val.get("compactionThreshold").and_then(|v| v.as_u64()) {
+        cfg = cfg.compaction_threshold(ct as usize);
+    }
+    if let Some(ac) = val.get("autoCompact").and_then(|v| v.as_bool()) {
+        cfg = cfg.auto_compact(ac);
+    }
+    if let Some(wb) = val.get("writeBatchSize").and_then(|v| v.as_u64()) {
+        cfg = cfg.write_batch_size(wb as usize);
+    }
     Ok(cfg)
 }
 
@@ -482,6 +491,45 @@ impl WasmIndex {
         }
         .map_err(to_js_err)?;
         serde_json::to_string(&res).map_err(|e| to_js_err(BuckseekError::InvalidFormat(e.to_string())))
+    }
+
+    #[wasm_bindgen(js_name = queueUpsert)]
+    pub async fn queue_upsert(&mut self, docs_json: String) -> std::result::Result<JsValue, JsValue> {
+        let docs: Vec<Document> = serde_json::from_str(&docs_json)
+            .map_err(|e| to_js_err(BuckseekError::InvalidQuery(e.to_string())))?;
+        let res = match &mut self.inner {
+            BackendIndex::Memory(i) => i.queue_upsert(&docs).await,
+            BackendIndex::R2(i) => i.queue_upsert(&docs).await,
+            BackendIndex::Http(i) => i.queue_upsert(&docs).await,
+        }
+        .map_err(to_js_err)?;
+        match res {
+            Some(r) => {
+                let s = serde_json::to_string(&r)
+                    .map_err(|e| to_js_err(BuckseekError::InvalidFormat(e.to_string())))?;
+                Ok(JsValue::from_str(&s))
+            }
+            None => Ok(JsValue::NULL),
+        }
+    }
+
+    pub async fn flush(&mut self) -> std::result::Result<String, JsValue> {
+        let res = match &mut self.inner {
+            BackendIndex::Memory(i) => i.flush().await,
+            BackendIndex::R2(i) => i.flush().await,
+            BackendIndex::Http(i) => i.flush().await,
+        }
+        .map_err(to_js_err)?;
+        serde_json::to_string(&res).map_err(|e| to_js_err(BuckseekError::InvalidFormat(e.to_string())))
+    }
+
+    #[wasm_bindgen(js_name = pendingCount)]
+    pub fn pending_count(&self) -> u32 {
+        match &self.inner {
+            BackendIndex::Memory(i) => i.pending_count() as u32,
+            BackendIndex::R2(i) => i.pending_count() as u32,
+            BackendIndex::Http(i) => i.pending_count() as u32,
+        }
     }
 
     pub async fn delete(&mut self, ids_json: String) -> std::result::Result<String, JsValue> {

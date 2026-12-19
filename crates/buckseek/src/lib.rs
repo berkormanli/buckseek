@@ -218,6 +218,8 @@ pub struct IndexConfig {
     pub read_only: bool,
     pub small_segment_threshold: usize,
     pub compaction_threshold: usize,
+    pub auto_compact: bool,
+    pub write_batch_size: usize,
     pub cas_retries: usize,
 }
 
@@ -233,6 +235,8 @@ impl Default for IndexConfig {
             read_only: false,
             small_segment_threshold: buckseek_core::DEFAULT_SMALL_SEGMENT_THRESHOLD,
             compaction_threshold: buckseek_core::DEFAULT_COMPACTION_THRESHOLD,
+            auto_compact: true,
+            write_batch_size: 0,
             cas_retries: 32,
         }
     }
@@ -313,6 +317,21 @@ impl IndexConfig {
         self.small_segment_threshold = n;
         self
     }
+
+    pub fn compaction_threshold(mut self, n: usize) -> Self {
+        self.compaction_threshold = n;
+        self
+    }
+
+    pub fn auto_compact(mut self, enabled: bool) -> Self {
+        self.auto_compact = enabled;
+        self
+    }
+
+    pub fn write_batch_size(mut self, n: usize) -> Self {
+        self.write_batch_size = n;
+        self
+    }
 }
 
 pub struct Index<S: RangeStore> {
@@ -320,6 +339,8 @@ pub struct Index<S: RangeStore> {
     manager: IndexManager,
     query: QueryEngine,
     read_only: bool,
+    write_batch_size: usize,
+    pending_docs: Vec<Document>,
 }
 
 impl<S: RangeStore> Index<S> {
@@ -330,6 +351,7 @@ impl<S: RangeStore> Index<S> {
         let mut manager = IndexManager::open_or_init(&*store, desired_fmt, config.read_only).await?;
         manager.small_segment_threshold = config.small_segment_threshold;
         manager.compaction_threshold = config.compaction_threshold;
+        manager.auto_compact = config.auto_compact;
         manager.cas_retries = config.cas_retries;
         let read_only = config.read_only || store.is_read_only();
         Ok(Self {
@@ -337,6 +359,8 @@ impl<S: RangeStore> Index<S> {
             manager,
             query: QueryEngine::new(),
             read_only,
+            write_batch_size: config.write_batch_size,
+            pending_docs: Vec::new(),
         })
     }
 
@@ -357,9 +381,54 @@ impl<S: RangeStore> Index<S> {
     }
 
     pub async fn upsert(&mut self, docs: &[Document]) -> Result<UpsertResult> {
-        self.manager
+        let res = self
+            .manager
             .upsert(self.store.inner().as_ref(), docs, self.read_only)
-            .await
+            .await?;
+        if res.compacted {
+            self.query.clear_stale_segments(&self.manager.manifest);
+        }
+        Ok(res)
+    }
+
+    /// Number of documents buffered via `queue_upsert()` waiting to be flushed.
+    pub fn pending_count(&self) -> usize {
+        self.pending_docs.len()
+    }
+
+    /// Buffer documents for batched segment writes.
+    /// When `write_batch_size > 0` and buffered docs reach the threshold, flushes automatically.
+    /// When `write_batch_size == 0`, flushes immediately in a single call.
+    pub async fn queue_upsert(&mut self, docs: &[Document]) -> Result<Option<UpsertResult>> {
+        if self.read_only || self.store.inner().is_read_only() {
+            return Err(BuckseekError::ReadOnly(
+                "cannot upsert into read-only index".into(),
+            ));
+        }
+        if docs.is_empty() {
+            return Ok(None);
+        }
+        self.pending_docs.extend_from_slice(docs);
+        if self.write_batch_size == 0 || self.pending_docs.len() >= self.write_batch_size {
+            let res = self.flush().await?;
+            return Ok(Some(res));
+        }
+        Ok(None)
+    }
+
+    /// Flush all buffered `queue_upsert()` documents as a single `.bidx` delta segment.
+    pub async fn flush(&mut self) -> Result<UpsertResult> {
+        if self.pending_docs.is_empty() {
+            return Ok(UpsertResult {
+                generation: self.manager.manifest.generation,
+                segment_key: String::new(),
+                docs_indexed: 0,
+                total_docs: self.manager.manifest.total_docs,
+                compacted: false,
+            });
+        }
+        let batch = std::mem::take(&mut self.pending_docs);
+        self.upsert(&batch).await
     }
 
     pub async fn delete(&mut self, ids: &[String]) -> Result<DeleteResult> {

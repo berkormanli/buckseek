@@ -98,6 +98,15 @@ pub extern "C" fn buckseek_open(
     if let Some(mc) = val.get("maxCacheBytes").and_then(|v| v.as_u64()) {
         cfg = cfg.max_cache_bytes(mc as usize);
     }
+    if let Some(ct) = val.get("compactionThreshold").and_then(|v| v.as_u64()) {
+        cfg = cfg.compaction_threshold(ct as usize);
+    }
+    if let Some(ac) = val.get("autoCompact").and_then(|v| v.as_bool()) {
+        cfg = cfg.auto_compact(ac);
+    }
+    if let Some(wb) = val.get("writeBatchSize").and_then(|v| v.as_u64()) {
+        cfg = cfg.write_batch_size(wb as usize);
+    }
 
     let rt = match Runtime::new() {
         Ok(r) => r,
@@ -141,6 +150,43 @@ pub extern "C" fn buckseek_upsert(
     let h = unsafe { &*handle };
     let mut idx = h.index.lock().unwrap();
     match h.rt.block_on(idx.upsert(&docs)) {
+        Ok(res) => ok_json(&res),
+        Err(e) => berr_json(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn buckseek_queue_upsert(
+    handle: *mut BuckseekHandle,
+    docs_json: *const c_char,
+) -> *mut c_char {
+    if handle.is_null() {
+        return err_json("ERR_INVALID_QUERY", "null handle");
+    }
+    let raw = match cstr_to_str(docs_json) {
+        Ok(s) => s,
+        Err(e) => return err_json("ERR_INVALID_QUERY", &e),
+    };
+    let docs: Vec<Document> = match serde_json::from_str(raw) {
+        Ok(d) => d,
+        Err(e) => return err_json("ERR_INVALID_QUERY", &format!("invalid docs json: {e}")),
+    };
+    let h = unsafe { &*handle };
+    let mut idx = h.index.lock().unwrap();
+    match h.rt.block_on(idx.queue_upsert(&docs)) {
+        Ok(res) => ok_json(&res),
+        Err(e) => berr_json(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn buckseek_flush(handle: *mut BuckseekHandle) -> *mut c_char {
+    if handle.is_null() {
+        return err_json("ERR_INVALID_QUERY", "null handle");
+    }
+    let h = unsafe { &*handle };
+    let mut idx = h.index.lock().unwrap();
+    match h.rt.block_on(idx.flush()) {
         Ok(res) => ok_json(&res),
         Err(e) => berr_json(&e),
     }

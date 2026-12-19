@@ -56,6 +56,15 @@ impl NativeIndex {
         if let Some(mc) = val.get("maxCacheBytes").and_then(|v| v.as_u64()) {
             cfg = cfg.max_cache_bytes(mc as usize);
         }
+        if let Some(ct) = val.get("compactionThreshold").and_then(|v| v.as_u64()) {
+            cfg = cfg.compaction_threshold(ct as usize);
+        }
+        if let Some(ac) = val.get("autoCompact").and_then(|v| v.as_bool()) {
+            cfg = cfg.auto_compact(ac);
+        }
+        if let Some(wb) = val.get("writeBatchSize").and_then(|v| v.as_u64()) {
+            cfg = cfg.write_batch_size(wb as usize);
+        }
 
         let idx = open_uri(cfg).await.map_err(napi_err)?;
         Ok(Self {
@@ -71,6 +80,34 @@ impl NativeIndex {
         let res = guard.upsert(&docs).await.map_err(napi_err)?;
         serde_json::to_string(&res)
             .map_err(|e| Error::new(Status::GenericFailure, e.to_string()))
+    }
+
+    #[napi]
+    pub async fn queue_upsert(&self, docs_json: String) -> Result<Option<String>> {
+        let docs: Vec<Document> = serde_json::from_str(&docs_json)
+            .map_err(|e| Error::new(Status::InvalidArg, format!("ERR_INVALID_QUERY: {e}")))?;
+        let mut guard = self.inner.lock().await;
+        match guard.queue_upsert(&docs).await.map_err(napi_err)? {
+            Some(res) => Ok(Some(
+                serde_json::to_string(&res)
+                    .map_err(|e| Error::new(Status::GenericFailure, e.to_string()))?,
+            )),
+            None => Ok(None),
+        }
+    }
+
+    #[napi]
+    pub async fn flush(&self) -> Result<String> {
+        let mut guard = self.inner.lock().await;
+        let res = guard.flush().await.map_err(napi_err)?;
+        serde_json::to_string(&res)
+            .map_err(|e| Error::new(Status::GenericFailure, e.to_string()))
+    }
+
+    #[napi]
+    pub async fn pending_count(&self) -> Result<u32> {
+        let guard = self.inner.lock().await;
+        Ok(guard.pending_count() as u32)
     }
 
     #[napi]

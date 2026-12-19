@@ -38,6 +38,7 @@ fn make_clustered_docs(count: usize, dims: usize, num_clusters: usize, seed: u64
             text: Some(format!(
                 "buckseek {cat} cluster_{c_idx} sqlite r2 range reads hybrid bm25 vector item_{i}"
             )),
+            fields: None,
             vector: Some(vec),
             metadata: Some(meta),
         });
@@ -182,6 +183,7 @@ async fn test_m2_concurrent_cas_writers_no_lost_docs() {
                 .map(|j| Document {
                     id: format!("w{w}-d{j}"),
                     text: Some(format!("writer {w} doc {j} concurrent")),
+                    fields: None,
                     vector: Some(vec![w as f32 * 0.1 + 0.1; dims]),
                     metadata: None,
                 })
@@ -275,6 +277,7 @@ async fn test_error_codes_contract() {
         .upsert(&[Document {
             id: "bad".into(),
             text: Some("hi".into()),
+            fields: None,
             vector: Some(vec![1.0; 4]),
             metadata: None,
         }])
@@ -297,6 +300,7 @@ async fn test_error_codes_contract() {
         .upsert(&[Document {
             id: "x".into(),
             text: Some("nope".into()),
+            fields: None,
             vector: None,
             metadata: None,
         }])
@@ -310,6 +314,7 @@ async fn test_error_codes_contract() {
     idx.upsert(&[Document {
         id: "good".into(),
         text: Some("integrity checksum test".into()),
+        fields: None,
         vector: Some(vec![1.0; 8]),
         metadata: None,
     }])

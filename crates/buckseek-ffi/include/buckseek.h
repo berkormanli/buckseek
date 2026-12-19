@@ -14,6 +14,8 @@ typedef struct BuckseekHandle BuckseekHandle;
  * buckseek_open returning handle pointer directly and writing error JSON if non-null. */
 BuckseekHandle* buckseek_open(const char* config_json, char** err_out);
 char* buckseek_upsert(BuckseekHandle* handle, const char* docs_json);
+char* buckseek_queue_upsert(BuckseekHandle* handle, const char* docs_json);
+char* buckseek_flush(BuckseekHandle* handle);
 char* buckseek_delete(BuckseekHandle* handle, const char* ids_json);
 char* buckseek_search(BuckseekHandle* handle, const char* query_json);
 char* buckseek_refresh(BuckseekHandle* handle);

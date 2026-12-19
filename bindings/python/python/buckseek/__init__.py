@@ -38,10 +38,10 @@ def _load_ffi_lib() -> ctypes.CDLL:
             lib = ctypes.CDLL(str(p))
             lib.buckseek_open.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
             lib.buckseek_open.restype = ctypes.c_void_p
-            for fn in ("buckseek_upsert", "buckseek_delete", "buckseek_search"):
+            for fn in ("buckseek_upsert", "buckseek_queue_upsert", "buckseek_delete", "buckseek_search"):
                 getattr(lib, fn).argtypes = [ctypes.c_void_p, ctypes.c_char_p]
                 getattr(lib, fn).restype = ctypes.c_void_p
-            for fn in ("buckseek_refresh", "buckseek_compact"):
+            for fn in ("buckseek_refresh", "buckseek_compact", "buckseek_flush"):
                 getattr(lib, fn).argtypes = [ctypes.c_void_p]
                 getattr(lib, fn).restype = ctypes.c_void_p
             lib.buckseek_close.argtypes = [ctypes.c_void_p]
@@ -95,6 +95,25 @@ class Index:
             return json.loads(self._handle.upsert(raw))
         return _unwrap_cstr(self._lib, self._lib.buckseek_upsert(self._handle, raw.encode("utf-8")))
 
+    def queue_upsert(self, docs: list[dict[str, Any]]) -> dict[str, Any] | None:
+        payload = [
+            {
+                **d,
+                **({"vector": _to_vec(d["vector"])} if "vector" in d and d["vector"] is not None else {}),
+            }
+            for d in docs
+        ]
+        raw = json.dumps(payload)
+        if self._lib is None:
+            res = self._handle.queue_upsert(raw)
+            return json.loads(res) if res is not None else None
+        return _unwrap_cstr(self._lib, self._lib.buckseek_queue_upsert(self._handle, raw.encode("utf-8")))
+
+    def flush(self) -> dict[str, Any]:
+        if self._lib is None:
+            return json.loads(self._handle.flush())
+        return _unwrap_cstr(self._lib, self._lib.buckseek_flush(self._handle))
+
     def delete(self, ids: list[str]) -> dict[str, Any]:
         raw = json.dumps(ids)
         if self._lib is None:
@@ -110,11 +129,18 @@ class Index:
         nprobe: int = 8,
         fusion: dict[str, Any] | None = None,
         include_metadata: bool = True,
+        field_weights: dict[str, float] | None = None,
+        prefix_matching: bool = True,
+        fuzzy_max_edits: int = 1,
+        include_snippets: bool = True,
     ) -> list[dict[str, Any]]:
         query: dict[str, Any] = {
             "topK": top_k,
             "nprobe": nprobe,
             "includeMetadata": include_metadata,
+            "prefixMatching": prefix_matching,
+            "fuzzyMaxEdits": fuzzy_max_edits,
+            "includeSnippets": include_snippets,
         }
         if text is not None:
             query["text"] = text
@@ -124,6 +150,8 @@ class Index:
             query["filter"] = filter
         if fusion is not None:
             query["fusion"] = fusion
+        if field_weights is not None:
+            query["fieldWeights"] = field_weights
         raw = json.dumps(query)
         if self._lib is None:
             return json.loads(self._handle.search(raw))
@@ -147,6 +175,9 @@ def open_index(
     quantization: str = "sq8",
     max_cache_bytes: int = 134_217_728,
     read_only: bool = False,
+    compaction_threshold: int | None = None,
+    auto_compact: bool = True,
+    write_batch_size: int = 0,
 ) -> Index:
     cfg: dict[str, Any] = {
         "bucket": bucket,
@@ -154,9 +185,13 @@ def open_index(
         "quantization": quantization,
         "maxCacheBytes": max_cache_bytes,
         "readOnly": read_only,
+        "autoCompact": auto_compact,
+        "writeBatchSize": write_batch_size,
     }
     if dimensions is not None:
         cfg["dimensions"] = dimensions
+    if compaction_threshold is not None:
+        cfg["compactionThreshold"] = compaction_threshold
     cfg_json = json.dumps(cfg)
 
     if _pyo3_mod is not None:

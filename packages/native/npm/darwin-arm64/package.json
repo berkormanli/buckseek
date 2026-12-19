@@ -1,0 +1,16 @@
+{
+  "name": "@buckseek/native-darwin-arm64",
+  "version": "0.1.0",
+  "description": "Prebuilt Buckseek native addon for macOS arm64",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/berkormanli/buckseek.git",
+    "directory": "packages/native/npm/darwin-arm64"
+  },
+  "os": ["darwin"],
+  "cpu": ["arm64"],
+  "main": "buckseek.darwin-arm64.node",
+  "files": ["buckseek.darwin-arm64.node"],
+  "publishConfig": { "access": "public" }
+}

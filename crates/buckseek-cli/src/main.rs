@@ -287,6 +287,7 @@ async fn cmd_bench(args: &[String]) -> Result<(), String> {
         docs.push(Document {
             id: format!("doc-{i}"),
             text: Some(format!("buckseek {cat} cluster_{c} hybrid bm25 vector range read")),
+            fields: None,
             vector: Some(vec),
             metadata: Some(meta),
         });

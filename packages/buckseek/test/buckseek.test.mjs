@@ -345,3 +345,60 @@ test("native backend persists across reopen on file:// URI with PQ8", async () =
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("BM25F multi-field search, stemming, fuzzy, snippets, write batching, and auto-compaction", async () => {
+  const idx = await openIndex({
+    bucket: "memory://bm25f-batch",
+    dimensions: 4,
+    writeBatchSize: 2,
+    compactionThreshold: 2,
+    autoCompact: true,
+  });
+
+  // Write batching: 1st doc stays buffered, 2nd flushes automatically
+  const r1 = await idx.queueUpsert([
+    {
+      id: "doc-a",
+      fields: {
+        title: "Segment Compaction Design",
+        body: "Buckseek indexes documents and compacts delta segments cleanly.",
+      },
+    },
+  ]);
+  assert.equal(r1, null);
+  assert.equal(await idx.pendingCount(), 1);
+
+  const r2 = await idx.queueUpsert([
+    {
+      id: "doc-b",
+      fields: {
+        title: "General Architecture Notes",
+        body: "Brief mention of compaction and compaction cleanup in background notes.",
+      },
+    },
+  ]);
+  assert.ok(r2);
+  assert.equal(r2.docsIndexed, 2);
+  assert.equal(await idx.pendingCount(), 0);
+
+  // Title-weighted BM25F hit wins + highlighted snippet returned
+  const hits = await idx.search({ text: "compaction", topK: 5 });
+  assert.equal(hits.length, 2);
+  assert.equal(hits[0].id, "doc-a");
+  assert.ok(hits[0].snippet && hits[0].snippet.includes("<mark>"));
+
+  // Fuzzy typo match ("bucksek" -> "buckseek")
+  const fuzzyHits = await idx.search({ text: "bucksek", topK: 5 });
+  assert.equal(fuzzyHits.length, 1);
+  assert.equal(fuzzyHits[0].id, "doc-a");
+
+  // Extra upserts trigger auto-compaction when delta count > compactionThreshold (2)
+  await idx.upsert([{ id: "doc-c", fields: { title: "One", body: "alpha" } }]);
+  const res = await idx.upsert([{ id: "doc-d", fields: { title: "Two", body: "beta" } }]);
+  assert.equal(res.compacted, true);
+  assert.equal(res.totalDocs, 4);
+
+  // Explicit flush on empty queue returns 0 docsIndexed
+  const noop = await idx.flush();
+  assert.equal(noop.docsIndexed, 0);
+});

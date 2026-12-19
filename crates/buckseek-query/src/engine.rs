@@ -11,7 +11,7 @@ use buckseek_core::filter::{
 };
 use buckseek_core::math::cluster_distance;
 use buckseek_core::quantize::{build_pq_lut, query_vector_norm, score_encoded, score_pq8_lut};
-use buckseek_core::tokenizer::{bm25_term_score, tokenize};
+use buckseek_core::tokenizer::{bm25f_score, generate_snippet, parse_query_terms, stem};
 use buckseek_core::tombstone::TombstoneSet;
 use buckseek_core::{FormatConfig, FusionMode, Manifest, SearchHit, SearchQuery, SegmentMeta};
 use buckseek_storage::{ByteRange, CoalescingCachedStore, RangeStore};
@@ -123,12 +123,16 @@ impl QueryEngine {
             }
         }
 
-        // Prepare query terms & filter requirements
-        let query_tokens: Vec<String> = query
+        // Prepare query terms (preserving trailing `*` wildcard markers) & filter requirements
+        let parsed_query_terms = query
             .text
             .as_deref()
-            .map(tokenize)
+            .map(parse_query_terms)
             .unwrap_or_default();
+        let snippet_terms: Vec<String> = parsed_query_terms
+            .iter()
+            .map(|(t, w)| if *w { format!("{t}*") } else { t.clone() })
+            .collect();
         let req_filter_keys = query
             .filter
             .as_ref()
@@ -152,6 +156,10 @@ impl QueryEngine {
         }
         struct PlannedPosting {
             seg_idx: usize,
+            q_idx: usize,
+            field_name: Option<String>,
+            field_weight: f32,
+            match_weight: f32,
             df: u32,
             req_idx: usize,
         }
@@ -210,24 +218,122 @@ impl QueryEngine {
                 }
             }
 
-            // BM25 postings
-            if !query_tokens.is_empty() {
-                for tok in &query_tokens {
-                    if let Some(term_idx) = parsed.term_dict.get(tok) {
-                        let pe = &dir.posting_entries[term_idx];
-                        let req_idx = batch_reqs.len();
-                        batch_reqs.push((
-                            seg.key.clone(),
-                            ByteRange {
-                                offset: pe.offset,
-                                len: pe.len as u64,
-                            },
-                        ));
-                        planned_postings.push(PlannedPosting {
-                            seg_idx,
-                            df: pe.df,
-                            req_idx,
-                        });
+            // BM25F postings: exact, stem, prefix/wildcard, and Damerau-Levenshtein fuzzy expansion
+            if !parsed_query_terms.is_empty() {
+                let fields: Vec<Option<&str>> = if dir.field_names.is_empty() {
+                    vec![None]
+                } else {
+                    dir.field_names.iter().map(|f| Some(f.as_str())).collect()
+                };
+
+                for (q_idx, (qterm, is_wildcard)) in parsed_query_terms.iter().enumerate() {
+                    let qstem = stem(qterm);
+                    for field_opt in &fields {
+                        let field_weight = match field_opt {
+                            Some(fname) => query
+                                .field_weights
+                                .as_ref()
+                                .and_then(|m| m.get(*fname))
+                                .or_else(|| format.bm25.field_weights.get(*fname))
+                                .copied()
+                                .unwrap_or(1.0),
+                            None => 1.0,
+                        };
+                        if field_weight <= 0.0 {
+                            continue;
+                        }
+
+                        // Deduplicate by posting entry index, keeping max match_weight.
+                        let mut matched: BTreeMap<usize, f32> = BTreeMap::new();
+                        let mut record = |idx: usize, mw: f32| {
+                            let e = matched.entry(idx).or_insert(0.0);
+                            if mw > *e {
+                                *e = mw;
+                            }
+                        };
+
+                        if *is_wildcard {
+                            let pmatches = match field_opt {
+                                Some(fname) => parsed.term_dict.field_prefix_matches(fname, qterm, 32),
+                                None => parsed.term_dict.prefix_matches(qterm, 32),
+                            };
+                            for (mterm, idx) in pmatches {
+                                record(idx, if mterm == *qterm { 1.0 } else { 0.75 });
+                            }
+                        } else {
+                            let exact_idx = match field_opt {
+                                Some(fname) => parsed.term_dict.field_get(fname, qterm),
+                                None => parsed.term_dict.get(qterm),
+                            };
+                            if let Some(idx) = exact_idx {
+                                record(idx, 1.0);
+                            }
+
+                            let stem_idx = if qstem != *qterm {
+                                match field_opt {
+                                    Some(fname) => parsed.term_dict.field_get(fname, &qstem),
+                                    None => parsed.term_dict.get(&qstem),
+                                }
+                            } else {
+                                None
+                            };
+                            if let Some(idx) = stem_idx {
+                                record(idx, 0.9);
+                            }
+
+                            let has_exact_or_stem = exact_idx.is_some() || stem_idx.is_some();
+
+                            if query.prefix_matching && qterm.len() >= 3 {
+                                let pmatches = match field_opt {
+                                    Some(fname) => parsed.term_dict.field_prefix_matches(fname, qterm, 16),
+                                    None => parsed.term_dict.prefix_matches(qterm, 16),
+                                };
+                                for (_mterm, idx) in pmatches {
+                                    record(idx, 0.75);
+                                }
+                            }
+
+                            if !has_exact_or_stem && query.fuzzy_max_edits > 0 && qterm.len() >= 4 {
+                                let fmatches = match field_opt {
+                                    Some(fname) => parsed.term_dict.field_fuzzy_matches(
+                                        fname,
+                                        qterm,
+                                        query.fuzzy_max_edits,
+                                        8,
+                                    ),
+                                    None => parsed.term_dict.fuzzy_matches(
+                                        qterm,
+                                        query.fuzzy_max_edits,
+                                        8,
+                                    ),
+                                };
+                                for (_mterm, idx, dist) in fmatches {
+                                    let mw = 0.6 / (1.0 + dist as f32);
+                                    record(idx, mw);
+                                }
+                            }
+                        }
+
+                        for (term_idx, match_weight) in matched {
+                            let pe = &dir.posting_entries[term_idx];
+                            let req_idx = batch_reqs.len();
+                            batch_reqs.push((
+                                seg.key.clone(),
+                                ByteRange {
+                                    offset: pe.offset,
+                                    len: pe.len as u64,
+                                },
+                            ));
+                            planned_postings.push(PlannedPosting {
+                                seg_idx,
+                                q_idx,
+                                field_name: field_opt.map(|s| s.to_string()),
+                                field_weight,
+                                match_weight,
+                                df: pe.df,
+                                req_idx,
+                            });
+                        }
                     }
                 }
             }
@@ -282,13 +388,24 @@ impl QueryEngine {
         let mut vec_scores: HashMap<(usize, u32), f32> = HashMap::new();
         let total_corpus_docs = manifest.total_docs.max(1) as u32;
 
-        // BM25
+        // Score BM25F: aggregate normalized pseudo-TF across fields per `(seg_idx, doc_id, q_idx)`
+        // so exact + stem expansions in the same field take max rather than double-counting.
+        let mut best_field_tf: HashMap<(usize, u32, usize), BTreeMap<Option<String>, (f32, f32)>> =
+            HashMap::new();
+        let mut q_df: HashMap<(usize, usize), u32> = HashMap::new();
+
         for pp in planned_postings {
             let seg = segments[pp.seg_idx];
             let parsed = self.dir_cache.get(&seg.key).unwrap();
             let dir = &parsed.dir;
             let postings = decode_posting_block(&batch_bufs[pp.req_idx])?;
             let allowed = &seg_allowed[pp.seg_idx];
+
+            let df_entry = q_df.entry((pp.seg_idx, pp.q_idx)).or_insert(0);
+            if pp.df > *df_entry {
+                *df_entry = pp.df;
+            }
+
             for (doc_id, tf) in postings {
                 if self.tombstones.is_doc_deleted(&seg.id, doc_id) {
                     continue;
@@ -298,18 +415,42 @@ impl QueryEngine {
                         continue;
                     }
                 }
-                let doc_len = dir.doc_lengths.get(doc_id as usize).copied().unwrap_or(0);
-                let s = bm25_term_score(
-                    tf,
-                    doc_len,
-                    dir.header.avg_doc_len,
-                    pp.df,
-                    total_corpus_docs,
-                    format.bm25.k1,
-                    format.bm25.b,
-                );
-                *bm25_scores.entry((pp.seg_idx, doc_id)).or_insert(0.0) += s;
+                let (doc_len, avg_dl) = match pp.field_name.as_deref() {
+                    Some(fname) => {
+                        let dl = dir
+                            .field_doc_lens
+                            .get(fname)
+                            .and_then(|v| v.get(doc_id as usize).copied())
+                            .unwrap_or(0);
+                        let avg = dir.field_avg_lens.get(fname).copied().unwrap_or(1.0).max(1.0);
+                        (dl as f32, avg)
+                    }
+                    None => {
+                        let dl = dir.doc_lengths.get(doc_id as usize).copied().unwrap_or(0);
+                        (dl as f32, dir.header.avg_doc_len.max(1.0))
+                    }
+                };
+                let b = format.bm25.b;
+                let len_norm = (1.0 - b + b * (doc_len / avg_dl)).max(0.01);
+                let norm_tf = (tf as f32 * pp.match_weight) / len_norm;
+
+                let field_map = best_field_tf
+                    .entry((pp.seg_idx, doc_id, pp.q_idx))
+                    .or_default();
+                let entry = field_map
+                    .entry(pp.field_name.clone())
+                    .or_insert((pp.field_weight, 0.0));
+                if norm_tf > entry.1 {
+                    entry.1 = norm_tf;
+                }
             }
+        }
+
+        for ((seg_idx, doc_id, q_idx), field_map) in best_field_tf {
+            let pseudo_tf: f32 = field_map.values().map(|(w, ntf)| w * ntf).sum();
+            let df = q_df.get(&(seg_idx, q_idx)).copied().unwrap_or(1);
+            let s = bm25f_score(pseudo_tf, df, total_corpus_docs, format.bm25.k1);
+            *bm25_scores.entry((seg_idx, doc_id)).or_insert(0.0) += s;
         }
 
         // Vector ANN
@@ -423,6 +564,13 @@ impl QueryEngine {
                     continue;
                 }
             }
+            let snippet = if query.include_snippets && !snippet_terms.is_empty() {
+                let src = pick_snippet_source(stored);
+                src.map(|s| generate_snippet(&s, &snippet_terms, 160))
+                    .filter(|s| !s.is_empty())
+            } else {
+                None
+            };
             hits.push(SearchHit {
                 id: stored.id.clone(),
                 score,
@@ -433,6 +581,7 @@ impl QueryEngine {
                 } else {
                     None
                 },
+                snippet,
             });
             if hits.len() >= query.top_k {
                 break;
@@ -441,6 +590,36 @@ impl QueryEngine {
 
         Ok(hits)
     }
+}
+
+fn pick_snippet_source(stored: &buckseek_core::bidx::StoredDocEntry) -> Option<String> {
+    if let Some(ref fields) = stored.fields {
+        if let Some(body) = fields.get("body").filter(|s| !s.trim().is_empty()) {
+            return Some(body.clone());
+        }
+        if let Some(text) = fields.get("text").filter(|s| !s.trim().is_empty()) {
+            return Some(text.clone());
+        }
+        if let Some(title) = fields.get("title").filter(|s| !s.trim().is_empty()) {
+            let mut combined = title.clone();
+            for (k, v) in fields {
+                if k != "title" && !v.trim().is_empty() {
+                    combined.push_str(" — ");
+                    combined.push_str(v);
+                }
+            }
+            return Some(combined);
+        }
+        let joined: Vec<&str> = fields
+            .values()
+            .map(|s| s.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .collect();
+        if !joined.is_empty() {
+            return Some(joined.join(" — "));
+        }
+    }
+    stored.text.clone()
 }
 
 fn fuse_scores(

@@ -77,11 +77,21 @@ impl Quantization {
     }
 }
 
+pub fn default_field_weights() -> BTreeMap<String, f32> {
+    let mut m = BTreeMap::new();
+    m.insert("title".to_string(), 3.0);
+    m.insert("body".to_string(), 1.0);
+    m.insert("text".to_string(), 1.0);
+    m
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bm25Config {
     pub k1: f32,
     pub b: f32,
     pub tokenizer: String,
+    #[serde(default = "default_field_weights")]
+    pub field_weights: BTreeMap<String, f32>,
 }
 
 impl Default for Bm25Config {
@@ -89,7 +99,8 @@ impl Default for Bm25Config {
         Self {
             k1: 1.2,
             b: 0.75,
-            tokenizer: "unicode_default".to_string(),
+            tokenizer: "unicode_porter_v1".to_string(),
+            field_weights: default_field_weights(),
         }
     }
 }
@@ -167,6 +178,8 @@ pub struct Document {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vector: Option<Vec<f32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<MetadataMap>,
@@ -211,6 +224,14 @@ pub struct SearchQuery {
     pub fusion: FusionMode,
     #[serde(default = "default_true", rename = "includeMetadata")]
     pub include_metadata: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "fieldWeights")]
+    pub field_weights: Option<BTreeMap<String, f32>>,
+    #[serde(default = "default_true", rename = "prefixMatching")]
+    pub prefix_matching: bool,
+    #[serde(default = "default_fuzzy_max_edits", rename = "fuzzyMaxEdits")]
+    pub fuzzy_max_edits: u8,
+    #[serde(default = "default_true", rename = "includeSnippets")]
+    pub include_snippets: bool,
 }
 
 fn default_top_k() -> usize {
@@ -225,6 +246,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_fuzzy_max_edits() -> u8 {
+    1
+}
+
 impl Default for SearchQuery {
     fn default() -> Self {
         Self {
@@ -235,6 +260,10 @@ impl Default for SearchQuery {
             nprobe: 8,
             fusion: FusionMode::default(),
             include_metadata: true,
+            field_weights: None,
+            prefix_matching: true,
+            fuzzy_max_edits: 1,
+            include_snippets: true,
         }
     }
 }
@@ -286,6 +315,26 @@ impl SearchQuery {
         self.include_metadata = include;
         self
     }
+
+    pub fn field_weights(mut self, weights: BTreeMap<String, f32>) -> Self {
+        self.field_weights = Some(weights);
+        self
+    }
+
+    pub fn prefix_matching(mut self, enabled: bool) -> Self {
+        self.prefix_matching = enabled;
+        self
+    }
+
+    pub fn fuzzy_max_edits(mut self, max_edits: u8) -> Self {
+        self.fuzzy_max_edits = max_edits;
+        self
+    }
+
+    pub fn include_snippets(mut self, include: bool) -> Self {
+        self.include_snippets = include;
+        self
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -298,6 +347,8 @@ pub struct SearchHit {
     pub vector_score: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metadata: Option<MetadataMap>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -309,6 +360,8 @@ pub struct UpsertResult {
     pub docs_indexed: usize,
     #[serde(rename = "totalDocs")]
     pub total_docs: u64,
+    #[serde(default)]
+    pub compacted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

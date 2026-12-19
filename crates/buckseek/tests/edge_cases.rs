@@ -57,6 +57,7 @@ async fn test_upsert_overwrite_deduplicates_old_version() {
     idx.upsert(&[Document {
         id: "shared-id".into(),
         text: Some("old legacy draft".into()),
+        fields: None,
         vector: Some(vec![1.0, 0.0, 0.0, 0.0]),
         metadata: Some(m1),
     }])
@@ -68,6 +69,7 @@ async fn test_upsert_overwrite_deduplicates_old_version() {
     idx.upsert(&[Document {
         id: "shared-id".into(),
         text: Some("new updated revision".into()),
+        fields: None,
         vector: Some(vec![0.0, 1.0, 0.0, 0.0]),
         metadata: Some(m2),
     }])
@@ -119,18 +121,21 @@ async fn test_weighted_fusion_and_complex_filters() {
         Document {
             id: "bm25-winner".into(),
             text: Some("exact keyword keyword keyword match".into()),
+            fields: None,
             vector: Some(vec![0.0, 1.0, 0.0, 0.0]),
             metadata: Some(m1),
         },
         Document {
             id: "vec-winner".into(),
             text: Some("exact match".into()),
+            fields: None,
             vector: Some(vec![1.0, 0.0, 0.0, 0.0]),
             metadata: Some(m2),
         },
         Document {
             id: "filtered-out".into(),
             text: Some("exact keyword keyword keyword match".into()),
+            fields: None,
             vector: Some(vec![1.0, 0.0, 0.0, 0.0]),
             metadata: Some(m3),
         },
@@ -190,6 +195,7 @@ async fn test_cas_conflict_exhausted() {
         .upsert(&[Document {
             id: "c1".into(),
             text: Some("conflict".into()),
+            fields: None,
             vector: Some(vec![1.0; 4]),
             metadata: None,
         }])
@@ -217,6 +223,7 @@ async fn test_delete_all_compact_and_centroid_retraining() {
         .map(|i| Document {
             id: format!("a-{i}"),
             text: Some(format!("initial doc {i}")),
+            fields: None,
             vector: Some((0..8).map(|d| if d == i % 8 { 1.0 } else { 0.1 }).collect()),
             metadata: None,
         })
@@ -230,6 +237,7 @@ async fn test_delete_all_compact_and_centroid_retraining() {
         .map(|i| Document {
             id: format!("b-{i}"),
             text: Some(format!("growth doc {i}")),
+            fields: None,
             vector: Some((0..8).map(|d| if d == i % 8 { 0.9 } else { 0.2 }).collect()),
             metadata: None,
         })
@@ -265,12 +273,14 @@ async fn test_sparse_modalities_and_empty_queries() {
         Document {
             id: "text-only".into(),
             text: Some("pure keyword document without embedding".into()),
+            fields: None,
             vector: None,
             metadata: None,
         },
         Document {
             id: "vec-only".into(),
             text: None,
+            fields: None,
             vector: Some(vec![0.0, 0.0, 1.0, 0.0]),
             metadata: None,
         },

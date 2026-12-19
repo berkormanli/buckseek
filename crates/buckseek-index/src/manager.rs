@@ -24,6 +24,7 @@ pub struct IndexManager {
     pub manifest_etag: String,
     pub cas_retries: usize,
     pub compaction_threshold: usize,
+    pub auto_compact: bool,
     pub small_segment_threshold: usize,
 }
 
@@ -77,6 +78,7 @@ impl IndexManager {
                         manifest_etag: String::new(),
                         cas_retries: DEFAULT_CAS_RETRIES,
                         compaction_threshold: DEFAULT_COMPACTION_THRESHOLD,
+                        auto_compact: true,
                         small_segment_threshold: DEFAULT_SMALL_SEGMENT_THRESHOLD,
                     });
                 }
@@ -105,6 +107,7 @@ impl IndexManager {
             manifest_etag,
             cas_retries: DEFAULT_CAS_RETRIES,
             compaction_threshold: DEFAULT_COMPACTION_THRESHOLD,
+            auto_compact: true,
             small_segment_threshold: DEFAULT_SMALL_SEGMENT_THRESHOLD,
         })
     }
@@ -145,6 +148,7 @@ impl IndexManager {
                 segment_key: String::new(),
                 docs_indexed: 0,
                 total_docs: self.manifest.total_docs,
+                compacted: false,
             });
         }
         for d in docs {
@@ -240,11 +244,34 @@ impl IndexManager {
             if let Some(new_etag) = store.put_if_match(HEAD_KEY, &head_obj.etag, new_bytes).await? {
                 self.manifest = m.clone();
                 self.manifest_etag = new_etag;
+
+                let mut compacted = false;
+                let mut generation = m.generation;
+                let mut total_docs = m.total_docs;
+                if self.auto_compact
+                    && self.compaction_threshold > 0
+                    && self.manifest.delta_segments.len() > self.compaction_threshold
+                {
+                    match self.compact(store, read_only).await {
+                        Ok(c) => {
+                            compacted = true;
+                            generation = c.generation;
+                            total_docs = c.total_docs;
+                        }
+                        Err(BuckseekError::CasConflict(_)) => {
+                            // Best-effort auto-compaction: keep committed upsert on race.
+                            compacted = false;
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+
                 return Ok(UpsertResult {
-                    generation: m.generation,
+                    generation,
                     segment_key: seg_key,
                     docs_indexed: built.doc_count as usize,
-                    total_docs: m.total_docs,
+                    total_docs,
+                    compacted,
                 });
             }
             if attempt + 1 == self.cas_retries {
@@ -414,6 +441,7 @@ impl IndexManager {
                     live_docs.push(Document {
                         id: d.id,
                         text: d.text,
+                        fields: d.fields,
                         vector: vecs_by_doc.remove(&doc_id),
                         metadata: d.metadata,
                     });

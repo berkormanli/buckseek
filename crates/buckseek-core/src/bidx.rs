@@ -162,6 +162,8 @@ pub struct StoredDocEntry {
     pub metadata: Option<MetadataMap>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fields: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -180,6 +182,15 @@ pub struct BidxDirectory {
     pub doc_store_entries: Vec<ByteRangeEntry>,
     pub doc_store_block_size: u32,
     pub doc_lengths: Vec<u32>,
+    /// Field names indexed with field-scoped keys (`"{field}\0{term}"`) for BM25F.
+    #[serde(default)]
+    pub field_names: Vec<String>,
+    /// Per-field average document lengths (in surface tokens) for BM25F normalization.
+    #[serde(default)]
+    pub field_avg_lens: BTreeMap<String, f32>,
+    /// Per-field document lengths indexed by internal `doc_id`.
+    #[serde(default)]
+    pub field_doc_lens: BTreeMap<String, Vec<u32>>,
     /// Optional inline centroids so a single `dir_offset..EOF` Range GET loads both
     /// the directory and the IVF centroids in 1 RTT.
     #[serde(default)]
@@ -297,6 +308,10 @@ pub fn decode_cluster_block(block: &[u8]) -> Result<Vec<(u32, Vec<u8>)>> {
         return Err(BuckseekError::CorruptBlock("cluster block too short".into()));
     }
     let count = u32::from_le_bytes(payload[0..4].try_into().unwrap()) as usize;
+    let max_possible = (payload.len() - 4) / 8;
+    if count > max_possible {
+        return Err(BuckseekError::CorruptBlock("cluster block entry count exceeds payload".into()));
+    }
     let mut pos = 4;
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
@@ -398,6 +413,37 @@ pub fn write_bidx_with_pq(
     inline_centroids: Vec<Vec<f32>>,
     pq_codebook: Option<PqCodebook>,
 ) -> Result<BidxWriteResult> {
+    write_bidx_full(
+        header,
+        clusters,
+        postings_map,
+        filter_bitmaps,
+        doc_store_blocks,
+        doc_store_block_size,
+        doc_lengths,
+        Vec::new(),
+        BTreeMap::new(),
+        BTreeMap::new(),
+        inline_centroids,
+        pq_codebook,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn write_bidx_full(
+    header: BidxHeader,
+    clusters: Vec<Vec<(u32, Vec<u8>)>>,
+    postings_map: BTreeMap<String, Vec<(u32, u32)>>,
+    filter_bitmaps: BTreeMap<String, RoaringBitmap>,
+    doc_store_blocks: Vec<DocStoreBlock>,
+    doc_store_block_size: u32,
+    doc_lengths: Vec<u32>,
+    field_names: Vec<String>,
+    field_avg_lens: BTreeMap<String, f32>,
+    field_doc_lens: BTreeMap<String, Vec<u32>>,
+    inline_centroids: Vec<Vec<f32>>,
+    pq_codebook: Option<PqCodebook>,
+) -> Result<BidxWriteResult> {
     let mut out = Vec::new();
     out.extend_from_slice(&header.to_bytes());
 
@@ -477,6 +523,9 @@ pub fn write_bidx_with_pq(
         doc_store_entries,
         doc_store_block_size,
         doc_lengths,
+        field_names,
+        field_avg_lens,
+        field_doc_lens,
         inline_centroids,
         pq_codebook,
     };
@@ -511,8 +560,11 @@ pub fn read_bidx_directory(bytes: &[u8]) -> Result<(BidxHeader, BidxTrailer, Par
     }
     let header = BidxHeader::from_bytes(&bytes[..BIDX_HEADER_SIZE])?;
     let trailer = BidxTrailer::from_bytes(bytes)?;
-    let start = trailer.dir_offset as usize;
-    let end = start + trailer.dir_len as usize;
+    let start = usize::try_from(trailer.dir_offset)
+        .map_err(|_| BuckseekError::CorruptBlock("bidx directory offset overflow".into()))?;
+    let end = start
+        .checked_add(trailer.dir_len as usize)
+        .ok_or_else(|| BuckseekError::CorruptBlock("bidx directory length overflow".into()))?;
     if end > bytes.len() - BIDX_TRAILER_SIZE {
         return Err(BuckseekError::CorruptBlock("bidx directory offset out of bounds".into()));
     }
@@ -561,11 +613,13 @@ mod tests {
                     id: "d0".into(),
                     metadata: Some(meta0),
                     text: Some("rust rust engine".into()),
+                    fields: None,
                 },
                 StoredDocEntry {
                     id: "d1".into(),
                     metadata: None,
                     text: Some("rust wasm".into()),
+                    fields: None,
                 },
             ],
         }];

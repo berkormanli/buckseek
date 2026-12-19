@@ -2,7 +2,7 @@ use crate::{RangeStore, StorageStats, StoredObject};
 use async_trait::async_trait;
 use buckseek_core::{BuckseekError, Result};
 use bytes::Bytes;
-use object_store::aws::AmazonS3Builder;
+use object_store::aws::{AmazonS3Builder, S3ConditionalPut};
 use object_store::path::Path as ObjPath;
 use object_store::{GetOptions, ObjectStore, PutMode, PutOptions, PutPayload, UpdateVersion};
 use std::ops::Range;
@@ -28,7 +28,9 @@ impl ObjectStoreBackend {
             None => (stripped, String::new()),
         };
 
-        let mut builder = AmazonS3Builder::from_env().with_bucket_name(bucket);
+        let mut builder = AmazonS3Builder::from_env()
+            .with_bucket_name(bucket)
+            .with_conditional_put(S3ConditionalPut::ETagMatch);
         if let Some(ep) = endpoint {
             builder = builder.with_endpoint(ep).with_allow_http(ep.starts_with("http://"));
         }

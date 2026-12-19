@@ -1,20 +1,22 @@
-//! `.bidx` segment builder supporting both small-segment flat fast path and IVF clustered packing.
+//! `.bidx` segment builder supporting both small-segment flat fast path and IVF clustered packing,
+//! with field-scoped BM25F postings and Porter-stemmed term expansion.
 
 use crate::kmeans::{nearest_centroid, recommended_cluster_count, train_kmeans};
 use buckseek_core::bidx::{
-    write_bidx_with_pq, BidxHeader, BidxWriteResult, DocStoreBlock, StoredDocEntry, BIDX_VERSION,
+    write_bidx_full, BidxHeader, BidxWriteResult, DocStoreBlock, StoredDocEntry, BIDX_VERSION,
     FLAG_FLAT_SMALL_SEGMENT,
 };
 use buckseek_core::cbook::Codebook;
 use buckseek_core::error::{BuckseekError, Result};
 use buckseek_core::filter::document_filter_keys;
+use buckseek_core::fst_dict::field_term_key;
 use buckseek_core::quantize::{
     encode_pq8, encode_vector, recommended_pq_subspaces, train_pq8, PqCodebook,
 };
-use buckseek_core::tokenizer::term_frequencies;
+use buckseek_core::tokenizer::term_frequencies_expanded;
 use buckseek_core::{Document, FormatConfig, Quantization, DEFAULT_SMALL_SEGMENT_THRESHOLD};
 use roaring::RoaringBitmap;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const DEFAULT_DOC_STORE_BLOCK_SIZE: u32 = 64;
 
@@ -61,6 +63,27 @@ pub fn build_segment(
     let mut doc_lengths: Vec<u32> = Vec::with_capacity(docs.len());
     let mut total_tokens: u64 = 0;
 
+    // Collect all field names present across the segment for BM25F normalization.
+    let mut field_name_set: BTreeSet<String> = BTreeSet::new();
+    let mut normalized_doc_fields: Vec<BTreeMap<String, String>> = Vec::with_capacity(docs.len());
+    for doc in docs {
+        let mut fm = doc.fields.clone().unwrap_or_default();
+        if let Some(ref text) = doc.text {
+            fm.entry("text".to_string()).or_insert_with(|| text.clone());
+        }
+        for k in fm.keys() {
+            field_name_set.insert(k.clone());
+        }
+        normalized_doc_fields.push(fm);
+    }
+    let field_names: Vec<String> = field_name_set.into_iter().collect();
+    let mut field_doc_lens: BTreeMap<String, Vec<u32>> = field_names
+        .iter()
+        .map(|f| (f.clone(), vec![0u32; docs.len()]))
+        .collect();
+    let mut field_total_tokens: BTreeMap<String, u64> = BTreeMap::new();
+    let mut field_non_empty_docs: BTreeMap<String, u64> = BTreeMap::new();
+
     for (doc_idx, doc) in docs.iter().enumerate() {
         let doc_id = doc_idx as u32;
         if let Some(ref vec) = doc.vector {
@@ -72,21 +95,38 @@ pub fn build_segment(
             }
             vectors_with_ids.push((doc_id, vec.clone()));
         }
-        if let Some(ref text) = doc.text {
-            let (tf_map, len) = term_frequencies(text);
-            doc_lengths.push(len);
-            total_tokens += len as u64;
-            for (term, tf) in tf_map {
-                postings_map.entry(term).or_default().push((doc_id, tf));
+
+        let mut doc_total_len = 0u32;
+        for (field, content) in &normalized_doc_fields[doc_idx] {
+            let (tf_map, len) = term_frequencies_expanded(content);
+            if let Some(lens) = field_doc_lens.get_mut(field) {
+                lens[doc_idx] = len;
             }
-        } else {
-            doc_lengths.push(0);
+            if len > 0 {
+                *field_total_tokens.entry(field.clone()).or_insert(0) += len as u64;
+                *field_non_empty_docs.entry(field.clone()).or_insert(0) += 1;
+            }
+            doc_total_len += len;
+            for (term, tf) in tf_map {
+                let key = field_term_key(field, &term);
+                postings_map.entry(key).or_default().push((doc_id, tf));
+            }
         }
+        doc_lengths.push(doc_total_len);
+        total_tokens += doc_total_len as u64;
+
         if let Some(ref meta) = doc.metadata {
             for fk in document_filter_keys(meta) {
                 filter_bitmaps.entry(fk).or_default().insert(doc_id);
             }
         }
+    }
+
+    let mut field_avg_lens: BTreeMap<String, f32> = BTreeMap::new();
+    for field in &field_names {
+        let sum = field_total_tokens.get(field).copied().unwrap_or(0) as f32;
+        let cnt = field_non_empty_docs.get(field).copied().unwrap_or(0).max(1) as f32;
+        field_avg_lens.insert(field.clone(), (sum / cnt).max(1.0));
     }
 
     let avg_doc_len = if docs.is_empty() {
@@ -163,6 +203,7 @@ pub fn build_segment(
                 id: d.id.clone(),
                 metadata: d.metadata.clone(),
                 text: d.text.clone(),
+                fields: d.fields.clone(),
             })
             .collect();
         doc_store_blocks.push(DocStoreBlock {
@@ -183,7 +224,7 @@ pub fn build_segment(
         quantization: format.vector_quantization,
     };
 
-    let bidx = write_bidx_with_pq(
+    let bidx = write_bidx_full(
         header,
         clusters,
         postings_map,
@@ -191,6 +232,9 @@ pub fn build_segment(
         doc_store_blocks,
         block_sz as u32,
         doc_lengths,
+        field_names,
+        field_avg_lens,
+        field_doc_lens,
         inline_centroids,
         pq_codebook,
     )?;
@@ -218,6 +262,7 @@ mod tests {
         let bad_dim = vec![Document {
             id: "d".into(),
             text: None,
+            fields: None,
             vector: Some(vec![1.0, 2.0]),
             metadata: None,
         }];
@@ -230,6 +275,7 @@ mod tests {
             .map(|i| Document {
                 id: format!("d-{i}"),
                 text: Some(format!("builder test doc {i}")),
+                fields: None,
                 vector: Some(vec![i as f32 * 0.1 + 0.1, 0.2, 0.3, 0.4]),
                 metadata: None,
             })
@@ -237,9 +283,11 @@ mod tests {
 
         // Flat fast path (< threshold)
         let flat = build_segment(&docs, &fmt, &SegmentBuildOptions { small_segment_threshold: 100, ..Default::default() }).unwrap();
-        let (hdr, _, _) = read_bidx_directory(&flat.bidx.bytes).unwrap();
+        let (hdr, _, parsed) = read_bidx_directory(&flat.bidx.bytes).unwrap();
         assert!(hdr.is_flat_small());
         assert!(flat.codebook.is_none());
+        assert_eq!(parsed.dir.field_names, vec!["text".to_string()]);
+        assert!(parsed.term_dict.field_get("text", "builder").is_some());
 
         // IVF clustered path (>= threshold)
         let ivf = build_segment(&docs, &fmt, &SegmentBuildOptions { small_segment_threshold: 5, ..Default::default() }).unwrap();

@@ -103,20 +103,33 @@ impl TombstoneSet {
         pos += 4;
         let mut segment_bitmaps = BTreeMap::new();
         for _ in 0..seg_count {
-            if pos + 2 > body.len() {
-                return Err(BuckseekError::CorruptBlock("truncated tomb seg id len".into()));
-            }
-            let id_len = u16::from_le_bytes(body[pos..pos + 2].try_into().unwrap()) as usize;
-            pos += 2;
-            let seg_id = std::str::from_utf8(&body[pos..pos + id_len])
+            let id_len_end = pos
+                .checked_add(2)
+                .filter(|&e| e <= body.len())
+                .ok_or_else(|| BuckseekError::CorruptBlock("truncated tomb seg id len".into()))?;
+            let id_len = u16::from_le_bytes(body[pos..id_len_end].try_into().unwrap()) as usize;
+            pos = id_len_end;
+            let id_end = pos
+                .checked_add(id_len)
+                .filter(|&e| e <= body.len())
+                .ok_or_else(|| BuckseekError::CorruptBlock("truncated tomb seg id".into()))?;
+            let seg_id = std::str::from_utf8(&body[pos..id_end])
                 .map_err(|e| BuckseekError::CorruptBlock(format!("bad seg id utf8: {e}")))?
                 .to_string();
-            pos += id_len;
-            let bm_len = u32::from_le_bytes(body[pos..pos + 4].try_into().unwrap()) as usize;
-            pos += 4;
-            let bm = RoaringBitmap::deserialize_from(&body[pos..pos + bm_len])
+            pos = id_end;
+            let bm_len_end = pos
+                .checked_add(4)
+                .filter(|&e| e <= body.len())
+                .ok_or_else(|| BuckseekError::CorruptBlock("truncated tomb bitmap len".into()))?;
+            let bm_len = u32::from_le_bytes(body[pos..bm_len_end].try_into().unwrap()) as usize;
+            pos = bm_len_end;
+            let bm_end = pos
+                .checked_add(bm_len)
+                .filter(|&e| e <= body.len())
+                .ok_or_else(|| BuckseekError::CorruptBlock("truncated tomb bitmap".into()))?;
+            let bm = RoaringBitmap::deserialize_from(&body[pos..bm_end])
                 .map_err(|e| BuckseekError::CorruptBlock(format!("bad tomb bitmap: {e}")))?;
-            pos += bm_len;
+            pos = bm_end;
             segment_bitmaps.insert(seg_id, bm);
         }
 
@@ -125,12 +138,20 @@ impl TombstoneSet {
             let ext_count = u32::from_le_bytes(body[pos..pos + 4].try_into().unwrap()) as usize;
             pos += 4;
             for _ in 0..ext_count {
-                let len = u32::from_le_bytes(body[pos..pos + 4].try_into().unwrap()) as usize;
-                pos += 4;
-                let s = std::str::from_utf8(&body[pos..pos + len])
+                let len_end = pos
+                    .checked_add(4)
+                    .filter(|&e| e <= body.len())
+                    .ok_or_else(|| BuckseekError::CorruptBlock("truncated tomb ext id len".into()))?;
+                let len = u32::from_le_bytes(body[pos..len_end].try_into().unwrap()) as usize;
+                pos = len_end;
+                let s_end = pos
+                    .checked_add(len)
+                    .filter(|&e| e <= body.len())
+                    .ok_or_else(|| BuckseekError::CorruptBlock("truncated tomb ext id".into()))?;
+                let s = std::str::from_utf8(&body[pos..s_end])
                     .map_err(|e| BuckseekError::CorruptBlock(format!("bad ext id utf8: {e}")))?
                     .to_string();
-                pos += len;
+                pos = s_end;
                 deleted_ids.insert(s);
             }
         }
