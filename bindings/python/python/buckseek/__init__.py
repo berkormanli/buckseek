@@ -41,7 +41,7 @@ def _load_ffi_lib() -> ctypes.CDLL:
             for fn in ("buckseek_upsert", "buckseek_queue_upsert", "buckseek_delete", "buckseek_search"):
                 getattr(lib, fn).argtypes = [ctypes.c_void_p, ctypes.c_char_p]
                 getattr(lib, fn).restype = ctypes.c_void_p
-            for fn in ("buckseek_refresh", "buckseek_compact", "buckseek_flush"):
+            for fn in ("buckseek_refresh", "buckseek_compact", "buckseek_flush", "buckseek_wait_for_compaction"):
                 getattr(lib, fn).argtypes = [ctypes.c_void_p]
                 getattr(lib, fn).restype = ctypes.c_void_p
             lib.buckseek_close.argtypes = [ctypes.c_void_p]
@@ -167,12 +167,19 @@ class Index:
             return json.loads(self._handle.compact())
         return _unwrap_cstr(self._lib, self._lib.buckseek_compact(self._handle))
 
+    def wait_for_compaction(self) -> dict[str, Any] | None:
+        if self._lib is None:
+            res = self._handle.wait_for_compaction()
+            return json.loads(res) if res is not None else None
+        return _unwrap_cstr(self._lib, self._lib.buckseek_wait_for_compaction(self._handle))
+
 
 def open_index(
     bucket: str,
     dimensions: int | None = None,
     metric: str = "cosine",
     quantization: str = "sq8",
+    analyzer: str = "english",
     max_cache_bytes: int = 134_217_728,
     read_only: bool = False,
     compaction_threshold: int | None = None,
@@ -183,6 +190,7 @@ def open_index(
         "bucket": bucket,
         "metric": metric,
         "quantization": quantization,
+        "analyzer": analyzer,
         "maxCacheBytes": max_cache_bytes,
         "readOnly": read_only,
         "autoCompact": auto_compact,

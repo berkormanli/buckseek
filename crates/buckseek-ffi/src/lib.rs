@@ -2,7 +2,7 @@
 
 use buckseek::{
     open_uri, AnyStore, BuckseekError, Document, Index, IndexConfig, Metric, Quantization,
-    SearchQuery,
+    SearchQuery, TextAnalyzer,
 };
 use serde_json::json;
 use std::ffi::{CStr, CString};
@@ -91,6 +91,19 @@ pub extern "C" fn buckseek_open(
             "f16" => Quantization::F16,
             _ => Quantization::Sq8,
         });
+    }
+    if let Some(a) = val.get("analyzer").and_then(|v| v.as_str()) {
+        match TextAnalyzer::from_name(a) {
+            Some(parsed) => cfg = cfg.analyzer(parsed),
+            None => {
+                if !err_out.is_null() {
+                    unsafe {
+                        *err_out = err_json("ERR_INVALID_FORMAT", &format!("unknown analyzer '{a}'"))
+                    };
+                }
+                return ptr::null_mut();
+            }
+        }
     }
     if let Some(ro) = val.get("readOnly").and_then(|v| v.as_bool()) {
         cfg = cfg.read_only(ro);
@@ -261,6 +274,19 @@ pub extern "C" fn buckseek_compact(handle: *mut BuckseekHandle) -> *mut c_char {
     let h = unsafe { &*handle };
     let mut idx = h.index.lock().unwrap();
     match h.rt.block_on(idx.compact()) {
+        Ok(res) => ok_json(&res),
+        Err(e) => berr_json(&e),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn buckseek_wait_for_compaction(handle: *mut BuckseekHandle) -> *mut c_char {
+    if handle.is_null() {
+        return err_json("ERR_INVALID_QUERY", "null handle");
+    }
+    let h = unsafe { &*handle };
+    let mut idx = h.index.lock().unwrap();
+    match h.rt.block_on(idx.wait_for_compaction()) {
         Ok(res) => ok_json(&res),
         Err(e) => berr_json(&e),
     }

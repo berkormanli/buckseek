@@ -21,7 +21,7 @@ authors = ["Buckseek Contributors"]
 [workspace.dependencies]
 async-trait = "0.1"
 bytes = "1.7"
-fst = "0.4"
+fst = { version = "0.4", features = ["levenshtein"] }
 futures = "0.3"
 roaring = "0.10"
 serde = { version = "1.0", features = ["derive"] }

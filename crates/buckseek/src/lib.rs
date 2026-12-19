@@ -2,7 +2,7 @@
 
 pub use buckseek_core::{
     BuckseekError, CompactResult, DeleteResult, Document, FormatConfig, FusionMode, Manifest,
-    MetadataMap, Metric, Quantization, Result, SearchHit, SearchQuery, UpsertResult,
+    MetadataMap, Metric, Quantization, Result, SearchHit, SearchQuery, TextAnalyzer, UpsertResult,
     DEFAULT_NATIVE_CACHE_BYTES, DEFAULT_WORKERS_CACHE_BYTES,
 };
 pub use buckseek_storage::{CoalescingCachedStore, MemoryStore, RangeStore, StorageStats, StoredObject};
@@ -19,6 +19,7 @@ pub use buckseek_storage::http::HttpRangeStore;
 use async_trait::async_trait;
 use buckseek_index::IndexManager;
 use buckseek_query::QueryEngine;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 /// Unified runtime-dispatched storage backend enabling URI-based `open_uri()`.
@@ -214,6 +215,7 @@ pub struct IndexConfig {
     pub dimensions: Option<usize>,
     pub metric: Metric,
     pub quantization: Quantization,
+    pub analyzer: TextAnalyzer,
     pub max_cache_bytes: usize,
     pub read_only: bool,
     pub small_segment_threshold: usize,
@@ -231,6 +233,7 @@ impl Default for IndexConfig {
             dimensions: None,
             metric: Metric::Cosine,
             quantization: Quantization::Sq8,
+            analyzer: TextAnalyzer::English,
             max_cache_bytes: DEFAULT_NATIVE_CACHE_BYTES,
             read_only: false,
             small_segment_threshold: buckseek_core::DEFAULT_SMALL_SEGMENT_THRESHOLD,
@@ -303,6 +306,11 @@ impl IndexConfig {
         self
     }
 
+    pub fn analyzer(mut self, analyzer: TextAnalyzer) -> Self {
+        self.analyzer = analyzer;
+        self
+    }
+
     pub fn max_cache_bytes(mut self, bytes: usize) -> Self {
         self.max_cache_bytes = bytes;
         self
@@ -334,20 +342,33 @@ impl IndexConfig {
     }
 }
 
-pub struct Index<S: RangeStore> {
+#[cfg(not(target_arch = "wasm32"))]
+struct ResetFlagOnDrop(Arc<AtomicBool>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for ResetFlagOnDrop {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+pub struct Index<S: RangeStore + 'static> {
     store: CoalescingCachedStore<S>,
     manager: IndexManager,
     query: QueryEngine,
     read_only: bool,
     write_batch_size: usize,
     pending_docs: Vec<Document>,
+    compaction_in_progress: Arc<AtomicBool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    bg_compaction: Option<tokio::task::JoinHandle<Result<CompactResult>>>,
 }
 
-impl<S: RangeStore> Index<S> {
+impl<S: RangeStore + 'static> Index<S> {
     pub async fn open(store: Arc<S>, config: IndexConfig) -> Result<Self> {
-        let desired_fmt = config
-            .dimensions
-            .map(|d| FormatConfig::new(d, config.metric, config.quantization));
+        let desired_fmt = config.dimensions.map(|d| {
+            FormatConfig::new(d, config.metric, config.quantization).with_analyzer(config.analyzer)
+        });
         let mut manager = IndexManager::open_or_init(&*store, desired_fmt, config.read_only).await?;
         manager.small_segment_threshold = config.small_segment_threshold;
         manager.compaction_threshold = config.compaction_threshold;
@@ -361,6 +382,9 @@ impl<S: RangeStore> Index<S> {
             read_only,
             write_batch_size: config.write_batch_size,
             pending_docs: Vec::new(),
+            compaction_in_progress: Arc::new(AtomicBool::new(false)),
+            #[cfg(not(target_arch = "wasm32"))]
+            bg_compaction: None,
         })
     }
 
@@ -380,15 +404,86 @@ impl<S: RangeStore> Index<S> {
         self.store.reset_stats();
     }
 
+    pub fn is_compacting(&self) -> bool {
+        self.compaction_in_progress.load(Ordering::Acquire)
+    }
+
+    pub fn needs_compaction(&self) -> bool {
+        self.manager.auto_compact
+            && self.manager.compaction_threshold > 0
+            && self.manager.manifest.delta_segments.len() > self.manager.compaction_threshold
+    }
+
     pub async fn upsert(&mut self, docs: &[Document]) -> Result<UpsertResult> {
-        let res = self
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut res = self
             .manager
             .upsert(self.store.inner().as_ref(), docs, self.read_only)
             .await?;
-        if res.compacted {
-            self.query.clear_stale_segments(&self.manager.manifest);
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if res.needs_compaction && !self.read_only {
+            // Reap any previously finished task handle before deciding whether to schedule.
+            if let Some(handle) = self.bg_compaction.as_ref() {
+                if handle.is_finished() {
+                    if let Some(done) = self.bg_compaction.take() {
+                        let _ = done.await;
+                    }
+                }
+            }
+            if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                if self
+                    .compaction_in_progress
+                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+                {
+                    let flag = self.compaction_in_progress.clone();
+                    let store = self.store.inner().clone();
+                    let fmt = self.manager.format.clone();
+                    let small_thresh = self.manager.small_segment_threshold;
+                    let cas_retries = self.manager.cas_retries;
+                    let handle = rt.spawn(async move {
+                        let _guard = ResetFlagOnDrop(flag);
+                        buckseek_index::manager::run_background_compact(
+                            store,
+                            fmt,
+                            small_thresh,
+                            cas_retries,
+                        )
+                        .await
+                    });
+                    self.bg_compaction = Some(handle);
+                    res.compaction_scheduled = true;
+                }
+            }
         }
+
         Ok(res)
+    }
+
+    /// Await any in-flight background auto-compaction task and refresh the local manifest.
+    /// Returns `Ok(None)` if no background compaction was running or if it lost a CAS race.
+    pub async fn wait_for_compaction(&mut self) -> Result<Option<CompactResult>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(handle) = self.bg_compaction.take() {
+                let join_res = handle
+                    .await
+                    .map_err(|e| BuckseekError::Storage(format!("background compaction failed: {e}")))?;
+                match join_res {
+                    Ok(c) => {
+                        let _ = self.refresh().await?;
+                        return Ok(Some(c));
+                    }
+                    Err(BuckseekError::CasConflict(_)) => {
+                        let _ = self.refresh().await?;
+                        return Ok(None);
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// Number of documents buffered via `queue_upsert()` waiting to be flushed.
@@ -424,7 +519,8 @@ impl<S: RangeStore> Index<S> {
                 segment_key: String::new(),
                 docs_indexed: 0,
                 total_docs: self.manager.manifest.total_docs,
-                compacted: false,
+                compaction_scheduled: false,
+                needs_compaction: self.needs_compaction(),
             });
         }
         let batch = std::mem::take(&mut self.pending_docs);
@@ -461,7 +557,7 @@ impl<S: RangeStore> Index<S> {
     }
 }
 
-pub async fn open_index<S: RangeStore>(store: Arc<S>, config: IndexConfig) -> Result<Index<S>> {
+pub async fn open_index<S: RangeStore + 'static>(store: Arc<S>, config: IndexConfig) -> Result<Index<S>> {
     Index::open(store, config).await
 }
 

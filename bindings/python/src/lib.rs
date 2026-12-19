@@ -2,6 +2,7 @@
 
 use buckseek::{
     open_uri, AnyStore, Document, Index, IndexConfig, Metric, Quantization, SearchQuery,
+    TextAnalyzer,
 };
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -44,6 +45,12 @@ impl PyIndex {
                 "f16" => Quantization::F16,
                 _ => Quantization::Sq8,
             });
+        }
+        if let Some(a) = val.get("analyzer").and_then(|v| v.as_str()) {
+            let parsed = TextAnalyzer::from_name(a).ok_or_else(|| {
+                PyRuntimeError::new_err(format!("ERR_INVALID_FORMAT: unknown analyzer '{a}'"))
+            })?;
+            cfg = cfg.analyzer(parsed);
         }
         if let Some(ro) = val.get("readOnly").and_then(|v| v.as_bool()) {
             cfg = cfg.read_only(ro);
@@ -142,6 +149,20 @@ impl PyIndex {
             .block_on(guard.compact())
             .map_err(|e| PyRuntimeError::new_err(format!("{}: {e}", e.code())))?;
         serde_json::to_string(&res).map_err(|e| PyRuntimeError::new_err(e.to_string()))
+    }
+
+    fn wait_for_compaction(&self) -> PyResult<Option<String>> {
+        let mut guard = self.inner.lock().unwrap();
+        match self
+            .rt
+            .block_on(guard.wait_for_compaction())
+            .map_err(|e| PyRuntimeError::new_err(format!("{}: {e}", e.code())))?
+        {
+            Some(res) => Ok(Some(
+                serde_json::to_string(&res).map_err(|e| PyRuntimeError::new_err(e.to_string()))?,
+            )),
+            None => Ok(None),
+        }
     }
 }
 

@@ -20,6 +20,7 @@ char* buckseek_delete(BuckseekHandle* handle, const char* ids_json);
 char* buckseek_search(BuckseekHandle* handle, const char* query_json);
 char* buckseek_refresh(BuckseekHandle* handle);
 char* buckseek_compact(BuckseekHandle* handle);
+char* buckseek_wait_for_compaction(BuckseekHandle* handle);
 void buckseek_close(BuckseekHandle* handle);
 void buckseek_free_string(char* s);
 

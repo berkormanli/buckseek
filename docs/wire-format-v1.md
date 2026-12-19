@@ -1,6 +1,6 @@
-# Buckseek Wire Format Specification (v1)
+# Buckseek Wire Format Specification (v2, v1 read-compatible)
 
-**Status:** Draft v1.0  
+**Status:** Wire Format v2 (readers accept v1 and v2)
 **Scope:** Canonical S3/R2 bucket layout, `.bidx` static hybrid index segment binary encoding, manifest schema, and CAS update protocol.
 
 ---
@@ -34,14 +34,23 @@
 
 ```json
 {
-  "spec_version": 1,
+  "spec_version": 2,
   "dimensions": 1536,
   "metric": "cosine",
   "vector_quantization": "sq8",
-  "bm25": { "k1": 1.2, "b": 0.75, "tokenizer": "unicode_default" },
+  "bm25": {
+    "k1": 1.2,
+    "b": 0.75,
+    "tokenizer": "english_porter_v2",
+    "analyzer": "english",
+    "field_weights": { "title": 3.0, "body": 1.0, "text": 1.0 }
+  },
   "block_size_bytes": 65536
 }
 ```
+- **Analyzers (`bm25.analyzer`):** `"english"` (ASCII lowercase + Porter-style English stemmer), `"simple"` (Unicode lowercase only, no stemming), or `"turkish"` (locale-aware `İ`→`i`, `I`→`ı`, `I\u{0307}`→`i` with no English stemming).
+- **v1 Backwards Compatibility:** Readers accept `spec_version: 1` and `.bidx` header `version: 1`. Legacy v1 `format.json` files with `tokenizer: "unicode_default"` and no `analyzer` resolve to `"simple"`.
+- **v2 Term Keys:** Section 2/5 FST keys are field-scoped (`"{field}\0{term}"`) and fuzzy queries use `fst::automaton::Levenshtein` (plus O(len) adjacent-transposition probes for 1-edit transpositions).
 
 ---
 
@@ -85,7 +94,7 @@ A `.bidx` file packs **all** search structures for a set of documents into a sin
 
 ```json
 {
-  "spec_version": 1,
+  "spec_version": 2,
   "generation": 19,
   "total_docs": 250400,
   "codebook_key": "codebooks/00000001.cbook",

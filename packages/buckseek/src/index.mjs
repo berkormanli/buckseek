@@ -116,6 +116,23 @@ export class Index {
       throw wrapError(e);
     }
   }
+
+  async waitForCompaction() {
+    try {
+      const raw = await this._handle.waitForCompaction();
+      return raw == null ? null : JSON.parse(raw);
+    } catch (e) {
+      throw wrapError(e);
+    }
+  }
+
+  async isCompacting() {
+    try {
+      return await this._handle.isCompacting();
+    } catch (e) {
+      throw wrapError(e);
+    }
+  }
 }
 
 export async function openIndex(config) {

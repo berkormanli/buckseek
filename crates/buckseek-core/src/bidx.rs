@@ -26,7 +26,8 @@ use std::collections::BTreeMap;
 
 pub const BIDX_MAGIC: &[u8; 4] = b"BKSK";
 pub const BIDX_MAGIC_END: &[u8; 4] = b"KSKB";
-pub const BIDX_VERSION: u16 = 1;
+pub const MIN_SUPPORTED_BIDX_VERSION: u16 = 1;
+pub const BIDX_VERSION: u16 = 2;
 pub const BIDX_HEADER_SIZE: usize = 48;
 pub const BIDX_TRAILER_SIZE: usize = 32;
 pub const FLAG_FLAT_SMALL_SEGMENT: u16 = 1;
@@ -70,7 +71,7 @@ impl BidxHeader {
             return Err(BuckseekError::InvalidFormat("bad bidx header magic".into()));
         }
         let version = u16::from_le_bytes(buf[4..6].try_into().unwrap());
-        if version != BIDX_VERSION {
+        if !(MIN_SUPPORTED_BIDX_VERSION..=BIDX_VERSION).contains(&version) {
             return Err(BuckseekError::InvalidFormat(format!(
                 "unsupported bidx version {version}"
             )));

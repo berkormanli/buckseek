@@ -9,10 +9,12 @@ use buckseek_core::quantize::{decode_pq8, decode_vector, SplitMix64};
 use buckseek_core::tombstone::TombstoneSet;
 use buckseek_core::{
     CompactResult, DeleteResult, Document, FormatConfig, Manifest, SegmentMeta, UpsertResult,
-    DEFAULT_COMPACTION_THRESHOLD, DEFAULT_SMALL_SEGMENT_THRESHOLD,
+    DEFAULT_COMPACTION_THRESHOLD, DEFAULT_SMALL_SEGMENT_THRESHOLD, MIN_SUPPORTED_SPEC_VERSION,
+    SPEC_VERSION,
 };
 use buckseek_storage::RangeStore;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 pub const FORMAT_KEY: &str = "format.json";
 pub const HEAD_KEY: &str = "manifests/head.json";
@@ -35,8 +37,18 @@ impl IndexManager {
         read_only: bool,
     ) -> Result<Self> {
         let format = match store.get(FORMAT_KEY).await? {
-            Some(obj) => serde_json::from_slice::<FormatConfig>(&obj.bytes)
-                .map_err(|e| BuckseekError::InvalidFormat(format!("invalid format.json: {e}")))?,
+            Some(obj) => {
+                let fmt = serde_json::from_slice::<FormatConfig>(&obj.bytes).map_err(|e| {
+                    BuckseekError::InvalidFormat(format!("invalid format.json: {e}"))
+                })?;
+                if !(MIN_SUPPORTED_SPEC_VERSION..=SPEC_VERSION).contains(&fmt.spec_version) {
+                    return Err(BuckseekError::InvalidFormat(format!(
+                        "unsupported format.json spec_version {}",
+                        fmt.spec_version
+                    )));
+                }
+                fmt
+            }
             None => {
                 if read_only || store.is_read_only() {
                     return Err(BuckseekError::ReadOnly(
@@ -143,12 +155,16 @@ impl IndexManager {
             return Err(BuckseekError::ReadOnly("cannot upsert into read-only index".into()));
         }
         if docs.is_empty() {
+            let needs_compaction = self.auto_compact
+                && self.compaction_threshold > 0
+                && self.manifest.delta_segments.len() > self.compaction_threshold;
             return Ok(UpsertResult {
                 generation: self.manifest.generation,
                 segment_key: String::new(),
                 docs_indexed: 0,
                 total_docs: self.manifest.total_docs,
-                compacted: false,
+                compaction_scheduled: false,
+                needs_compaction,
             });
         }
         for d in docs {
@@ -245,33 +261,17 @@ impl IndexManager {
                 self.manifest = m.clone();
                 self.manifest_etag = new_etag;
 
-                let mut compacted = false;
-                let mut generation = m.generation;
-                let mut total_docs = m.total_docs;
-                if self.auto_compact
+                let needs_compaction = self.auto_compact
                     && self.compaction_threshold > 0
-                    && self.manifest.delta_segments.len() > self.compaction_threshold
-                {
-                    match self.compact(store, read_only).await {
-                        Ok(c) => {
-                            compacted = true;
-                            generation = c.generation;
-                            total_docs = c.total_docs;
-                        }
-                        Err(BuckseekError::CasConflict(_)) => {
-                            // Best-effort auto-compaction: keep committed upsert on race.
-                            compacted = false;
-                        }
-                        Err(e) => return Err(e),
-                    }
-                }
+                    && self.manifest.delta_segments.len() > self.compaction_threshold;
 
                 return Ok(UpsertResult {
-                    generation,
+                    generation: m.generation,
                     segment_key: seg_key,
                     docs_indexed: built.doc_count as usize,
-                    total_docs,
-                    compacted,
+                    total_docs: m.total_docs,
+                    compaction_scheduled: false,
+                    needs_compaction,
                 });
             }
             if attempt + 1 == self.cas_retries {
@@ -545,6 +545,19 @@ impl IndexManager {
             retrained_codebook,
         })
     }
+}
+
+/// Standalone compaction runner suitable for background tasks so `upsert()` never blocks.
+pub async fn run_background_compact<S: RangeStore>(
+    store: Arc<S>,
+    format: FormatConfig,
+    small_segment_threshold: usize,
+    cas_retries: usize,
+) -> Result<CompactResult> {
+    let mut mgr = IndexManager::open_or_init(store.as_ref(), Some(format), false).await?;
+    mgr.small_segment_threshold = small_segment_threshold;
+    mgr.cas_retries = cas_retries;
+    mgr.compact(store.as_ref(), false).await
 }
 
 async fn collect_tombstones_for_ids<S: RangeStore>(

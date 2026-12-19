@@ -392,13 +392,36 @@ test("BM25F multi-field search, stemming, fuzzy, snippets, write batching, and a
   assert.equal(fuzzyHits.length, 1);
   assert.equal(fuzzyHits[0].id, "doc-a");
 
-  // Extra upserts trigger auto-compaction when delta count > compactionThreshold (2)
+  // Extra upserts trigger non-blocking background auto-compaction when delta count > compactionThreshold (2)
   await idx.upsert([{ id: "doc-c", fields: { title: "One", body: "alpha" } }]);
   const res = await idx.upsert([{ id: "doc-d", fields: { title: "Two", body: "beta" } }]);
-  assert.equal(res.compacted, true);
-  assert.equal(res.totalDocs, 4);
+  assert.equal(res.needsCompaction, true);
+  assert.equal(res.compactionScheduled, true);
+  const bg = await idx.waitForCompaction();
+  assert.ok(bg);
+  assert.equal(bg.totalDocs, 4);
 
   // Explicit flush on empty queue returns 0 docsIndexed
   const noop = await idx.flush();
   assert.equal(noop.docsIndexed, 0);
+});
+
+test("Turkish analyzer preserves locale-aware case folding without English stemming", async () => {
+  const idx = await openIndex({
+    bucket: "memory://turkish-analyzer",
+    dimensions: 4,
+    analyzer: "turkish",
+  });
+  await idx.upsert([
+    { id: "tr-1", fields: { title: "İSTANBUL", body: "İSTANBUL ve IŞIK hızında kitaplar." } },
+    { id: "tr-2", fields: { title: "ISIK", body: "Karanlıkta ısık deneyi." } },
+  ]);
+  const hits = await idx.search({ text: "istanbul", topK: 5 });
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].id, "tr-1");
+  assert.ok(hits[0].snippet && hits[0].snippet.includes("<mark>İSTANBUL</mark>"));
+
+  const dotless = await idx.search({ text: "ısık", fuzzyMaxEdits: 0, topK: 5 });
+  assert.equal(dotless.length, 1);
+  assert.equal(dotless[0].id, "tr-2");
 });

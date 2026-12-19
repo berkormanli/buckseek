@@ -13,7 +13,7 @@ use buckseek_core::fst_dict::field_term_key;
 use buckseek_core::quantize::{
     encode_pq8, encode_vector, recommended_pq_subspaces, train_pq8, PqCodebook,
 };
-use buckseek_core::tokenizer::term_frequencies_expanded;
+use buckseek_core::tokenizer::term_frequencies_for;
 use buckseek_core::{Document, FormatConfig, Quantization, DEFAULT_SMALL_SEGMENT_THRESHOLD};
 use roaring::RoaringBitmap;
 use std::collections::{BTreeMap, BTreeSet};
@@ -97,8 +97,9 @@ pub fn build_segment(
         }
 
         let mut doc_total_len = 0u32;
+        let analyzer = format.effective_analyzer();
         for (field, content) in &normalized_doc_fields[doc_idx] {
-            let (tf_map, len) = term_frequencies_expanded(content);
+            let (tf_map, len) = term_frequencies_for(content, analyzer);
             if let Some(lens) = field_doc_lens.get_mut(field) {
                 lens[doc_idx] = len;
             }

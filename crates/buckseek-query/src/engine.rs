@@ -11,7 +11,7 @@ use buckseek_core::filter::{
 };
 use buckseek_core::math::cluster_distance;
 use buckseek_core::quantize::{build_pq_lut, query_vector_norm, score_encoded, score_pq8_lut};
-use buckseek_core::tokenizer::{bm25f_score, generate_snippet, parse_query_terms, stem};
+use buckseek_core::tokenizer::{bm25f_score, generate_snippet_for, parse_query_terms_for, stem_for};
 use buckseek_core::tombstone::TombstoneSet;
 use buckseek_core::{FormatConfig, FusionMode, Manifest, SearchHit, SearchQuery, SegmentMeta};
 use buckseek_storage::{ByteRange, CoalescingCachedStore, RangeStore};
@@ -124,10 +124,11 @@ impl QueryEngine {
         }
 
         // Prepare query terms (preserving trailing `*` wildcard markers) & filter requirements
+        let analyzer = format.effective_analyzer();
         let parsed_query_terms = query
             .text
             .as_deref()
-            .map(parse_query_terms)
+            .map(|t| parse_query_terms_for(t, analyzer))
             .unwrap_or_default();
         let snippet_terms: Vec<String> = parsed_query_terms
             .iter()
@@ -227,7 +228,7 @@ impl QueryEngine {
                 };
 
                 for (q_idx, (qterm, is_wildcard)) in parsed_query_terms.iter().enumerate() {
-                    let qstem = stem(qterm);
+                    let qstem = stem_for(qterm, analyzer);
                     for field_opt in &fields {
                         let field_weight = match field_opt {
                             Some(fname) => query
@@ -566,7 +567,7 @@ impl QueryEngine {
             }
             let snippet = if query.include_snippets && !snippet_terms.is_empty() {
                 let src = pick_snippet_source(stored);
-                src.map(|s| generate_snippet(&s, &snippet_terms, 160))
+                src.map(|s| generate_snippet_for(&s, &snippet_terms, analyzer, 160))
                     .filter(|s| !s.is_empty())
             } else {
                 None

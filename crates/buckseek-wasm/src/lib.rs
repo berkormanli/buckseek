@@ -3,6 +3,7 @@
 #[cfg(target_arch = "wasm32")]
 use buckseek::{
     open_index, Document, Index, IndexConfig, MemoryStore, Metric, Quantization, SearchQuery,
+    TextAnalyzer,
 };
 #[cfg(target_arch = "wasm32")]
 use buckseek_core::{BuckseekError, Result as BResult};
@@ -263,6 +264,12 @@ fn parse_config(config_json: &str) -> BResult<IndexConfig> {
             "f16" => Quantization::F16,
             _ => Quantization::Sq8,
         });
+    }
+    if let Some(a) = val.get("analyzer").and_then(|v| v.as_str()) {
+        let parsed = TextAnalyzer::from_name(a).ok_or_else(|| {
+            BuckseekError::InvalidFormat(format!("unknown analyzer '{a}'"))
+        })?;
+        cfg = cfg.analyzer(parsed);
     }
     if let Some(ro) = val.get("readOnly").and_then(|v| v.as_bool()) {
         cfg = cfg.read_only(ro);
@@ -573,6 +580,16 @@ impl WasmIndex {
         }
         .map_err(to_js_err)?;
         serde_json::to_string(&res).map_err(|e| to_js_err(BuckseekError::InvalidFormat(e.to_string())))
+    }
+
+    #[wasm_bindgen(js_name = waitForCompaction)]
+    pub async fn wait_for_compaction(&mut self) -> std::result::Result<JsValue, JsValue> {
+        Ok(JsValue::NULL)
+    }
+
+    #[wasm_bindgen(js_name = isCompacting)]
+    pub fn is_compacting(&self) -> bool {
+        false
     }
 }
 

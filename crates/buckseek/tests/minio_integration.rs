@@ -274,19 +274,28 @@ async fn test_minio_live_crash_recovery_orphan_segment() {
         )])
         .await
         .expect("commit ok-2");
-    assert!(!r2.compacted);
+    assert!(!r2.compaction_scheduled);
 
     let r3 = writer
         .upsert(&[doc_fields(
             "ok-3",
             "Committed Three",
-            "Third durable document triggers auto-compaction.",
+            "Third durable document triggers background auto-compaction.",
             vec![0.2; 8],
             "ok",
         )])
         .await
         .expect("commit ok-3");
-    assert!(r3.compacted, "expected threshold-triggered auto-compaction on MinIO");
+    assert!(
+        r3.compaction_scheduled,
+        "expected threshold-triggered background auto-compaction on MinIO"
+    );
+    let comp = writer
+        .wait_for_compaction()
+        .await
+        .expect("wait for MinIO background compaction")
+        .expect("expected CompactResult");
+    assert_eq!(comp.total_docs, 3);
     assert_eq!(writer.manifest().delta_segments.len(), 0);
     assert_eq!(writer.manifest().base_segments.len(), 1);
     assert_eq!(writer.manifest().total_docs, 3);

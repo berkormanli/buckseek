@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const SPEC_VERSION: u32 = 1;
+pub const MIN_SUPPORTED_SPEC_VERSION: u32 = 1;
+pub const SPEC_VERSION: u32 = 2;
 pub const DEFAULT_BLOCK_SIZE_BYTES: usize = 65_536;
 pub const DEFAULT_COMPACTION_THRESHOLD: usize = 16;
 pub const DEFAULT_SMALL_SEGMENT_THRESHOLD: usize = 2_000;
@@ -85,21 +86,70 @@ pub fn default_field_weights() -> BTreeMap<String, f32> {
     m
 }
 
+/// Per-index text analyzer controlling locale-aware case folding and optional stemming.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextAnalyzer {
+    /// Unicode lowercase only — no stemming. Safe for any language.
+    #[serde(alias = "unicode", alias = "none", alias = "unicode_default")]
+    Simple,
+    /// ASCII lowercase + Porter-style English stemmer.
+    #[serde(alias = "en", alias = "unicode_porter_v1", alias = "english_porter_v2")]
+    English,
+    /// Turkish-aware case folding (`İ`→`i`, `I`→`ı`, `I\u{0307}`→`i`) with no English stemming.
+    #[serde(alias = "tr")]
+    Turkish,
+}
+
+impl Default for TextAnalyzer {
+    fn default() -> Self {
+        Self::English
+    }
+}
+
+impl TextAnalyzer {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "simple" | "unicode" | "none" | "unicode_default" => Some(Self::Simple),
+            "english" | "en" | "unicode_porter_v1" | "english_porter_v2" => Some(Self::English),
+            "turkish" | "tr" => Some(Self::Turkish),
+            _ => None,
+        }
+    }
+
+    pub fn tokenizer_name(self) -> &'static str {
+        match self {
+            Self::Simple => "unicode_simple_v2",
+            Self::English => "english_porter_v2",
+            Self::Turkish => "turkish_unicode_v2",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bm25Config {
     pub k1: f32,
     pub b: f32,
     pub tokenizer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analyzer: Option<TextAnalyzer>,
     #[serde(default = "default_field_weights")]
     pub field_weights: BTreeMap<String, f32>,
 }
 
 impl Default for Bm25Config {
     fn default() -> Self {
+        Self::with_analyzer(TextAnalyzer::English)
+    }
+}
+
+impl Bm25Config {
+    pub fn with_analyzer(analyzer: TextAnalyzer) -> Self {
         Self {
             k1: 1.2,
             b: 0.75,
-            tokenizer: "unicode_porter_v1".to_string(),
+            tokenizer: analyzer.tokenizer_name().to_string(),
+            analyzer: Some(analyzer),
             field_weights: default_field_weights(),
         }
     }
@@ -125,6 +175,23 @@ impl FormatConfig {
             bm25: Bm25Config::default(),
             block_size_bytes: DEFAULT_BLOCK_SIZE_BYTES,
         }
+    }
+
+    pub fn with_analyzer(mut self, analyzer: TextAnalyzer) -> Self {
+        self.bm25.analyzer = Some(analyzer);
+        self.bm25.tokenizer = analyzer.tokenizer_name().to_string();
+        self
+    }
+
+    /// Resolve effective analyzer, preserving legacy v1 `unicode_default` semantics.
+    pub fn effective_analyzer(&self) -> TextAnalyzer {
+        if let Some(a) = self.bm25.analyzer {
+            return a;
+        }
+        if self.spec_version == 1 && self.bm25.tokenizer == "unicode_default" {
+            return TextAnalyzer::Simple;
+        }
+        TextAnalyzer::English
     }
 }
 
@@ -360,8 +427,10 @@ pub struct UpsertResult {
     pub docs_indexed: usize,
     #[serde(rename = "totalDocs")]
     pub total_docs: u64,
-    #[serde(default)]
-    pub compacted: bool,
+    #[serde(default, rename = "compactionScheduled")]
+    pub compaction_scheduled: bool,
+    #[serde(default, rename = "needsCompaction")]
+    pub needs_compaction: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

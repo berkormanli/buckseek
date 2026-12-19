@@ -11,10 +11,11 @@
 | `dimensions` | `number` | *(required on init)* | Vector dimensionality (e.g., `384`, `768`, `1536`). |
 | `metric` | `"cosine" \| "dot" \| "l2"` | `"cosine"` | Distance metric. |
 | `quantization` | `"sq8" \| "bq1" \| "pq8" \| "f16"` | `"sq8"` | On-disk vector compression format. |
+| `analyzer` | `"english" \| "simple" \| "turkish"` | `"english"` | Per-index text analyzer controlling locale-aware case folding (`İ`→`i`, `I`→`ı` for Turkish) and optional stemming (English only). |
 | `maxCacheBytes` | `number` | `134217728` (128 MiB) / `25165824` (24 MiB on Workers) | Bounded LRU cache for directories and blocks. |
 | `readOnly` | `boolean` | `false` | Disables `upsert`, `queueUpsert`, `flush`, `delete`, and `compact`. |
-| `compactionThreshold` | `number` | `16` | Delta segment count threshold triggering best-effort auto-compaction on `upsert`. |
-| `autoCompact` | `boolean` | `true` | Automatically compact when `delta_segments.len() > compactionThreshold`. |
+| `compactionThreshold` | `number` | `16` | Delta segment count threshold triggering non-blocking background auto-compaction after `upsert`. |
+| `autoCompact` | `boolean` | `true` | Schedule background compaction on native runtimes when `delta_segments.len() > compactionThreshold`. |
 | `writeBatchSize` | `number` | `0` | Buffer size for `queueUpsert()` before auto-flushing a single `.bidx` segment (`0` = flush immediately). |
 
 ---
@@ -25,7 +26,7 @@
 Loads `format.json` and `manifests/head.json` (or initializes a new index if empty and writable).
 
 ### `index.upsert(docs: Document[]) -> UpsertResult`
-Writes a new immutable `.bidx` delta segment to S3/R2 and atomically advances `manifests/head.json` via `If-Match`. When `autoCompact` is `true` and delta count exceeds `compactionThreshold`, performs best-effort compaction and sets `compacted: true`.
+Writes a new immutable `.bidx` delta segment to S3/R2 and atomically advances `manifests/head.json` via `If-Match`. When `autoCompact` is `true` and delta count exceeds `compactionThreshold`, **schedules** background compaction without blocking the write (`compactionScheduled: true`).
 ```typescript
 interface Document {
   id: string;
@@ -40,9 +41,16 @@ interface UpsertResult {
   segmentKey: string;
   docsIndexed: number;
   totalDocs: number;
-  compacted: boolean;
+  compactionScheduled: boolean;
+  needsCompaction: boolean;
 }
 ```
+
+### `index.waitForCompaction() -> CompactResult | null`
+Awaits any in-flight background auto-compaction task and refreshes the local manifest. Returns `null` if no compaction was running or if it lost a CAS race.
+
+### `index.isCompacting() -> boolean`
+Returns `true` while a background compaction task is active on this handle.
 
 ### `index.queueUpsert(docs: Document[]) -> UpsertResult | null`
 Buffers documents client-side and flushes automatically into one `.bidx` segment once buffered count reaches `writeBatchSize` (or immediately if `writeBatchSize === 0`). Returns `null` when still buffering.

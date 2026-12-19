@@ -1,5 +1,6 @@
 export type Metric = "cosine" | "dot" | "l2";
 export type Quantization = "sq8" | "bq1" | "pq8" | "f16";
+export type TextAnalyzer = "simple" | "english" | "turkish";
 
 export interface R2BucketLike {
   get(key: string, options?: unknown): Promise<unknown>;
@@ -14,6 +15,7 @@ export interface IndexConfig {
   dimensions?: number;
   metric?: Metric;
   quantization?: Quantization;
+  analyzer?: TextAnalyzer;
   maxCacheBytes?: number;
   readOnly?: boolean;
   compactionThreshold?: number;
@@ -58,7 +60,8 @@ export interface UpsertResult {
   segmentKey: string;
   docsIndexed: number;
   totalDocs: number;
-  compacted: boolean;
+  compactionScheduled: boolean;
+  needsCompaction: boolean;
 }
 
 export interface DeleteResult {
@@ -91,6 +94,8 @@ export class Index {
   search(query: SearchQuery): Promise<SearchHit[]>;
   refresh(): Promise<boolean>;
   compact(): Promise<CompactResult>;
+  waitForCompaction(): Promise<CompactResult | null>;
+  isCompacting(): Promise<boolean>;
 }
 
 export function openIndex(config: IndexConfig): Promise<Index>;

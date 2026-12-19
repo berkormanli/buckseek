@@ -111,7 +111,7 @@
       </details>
 
       <header class="docs-hero">
-        <div class="kicker">Documentation · Wire Format v1</div>
+        <div class="kicker">Documentation · Wire Format v2 (v1 compatible)</div>
         <h1>How to use Buckseek</h1>
         <p>Everything grounded in the repository specification: bucket layout, installation across five runtimes, unified API contract, deployment targets, local testing, and error taxonomy.</p>
       </header>
@@ -125,7 +125,7 @@
             <button type="button" class="copy-btn" data-copy>Copy</button>
           </div>
           <pre><code>&lt;prefix&gt;/
-├── format.json                     # Immutable schema (dims, metric, quantization)
+├── format.json                     # Wire Format v2 schema (v1 read-compatible)
 ├── manifests/
 │   └── head.json                   # CAS-guarded pointer (If-Match ETag)
 ├── codebooks/
@@ -189,27 +189,39 @@ const index = await openIndex({
   dimensions: 1536,
   metric: "cosine",
   quantization: "sq8",
+  analyzer: "english",        // "english" | "simple" | "turkish"
+  compactionThreshold: 16,    // triggers non-blocking background compaction
 });
 
 // Writes an immutable .bidx delta segment and CAS-updates manifests/head.json
-await index.upsert([
+const up = await index.upsert([
   {
     id: "doc-42",
-    text: "Disaggregated SQLite storage on Cloudflare R2 with HTTP Range reads",
+    fields: {
+      title: "Disaggregated Storage on R2",
+      body: "Hybrid BM25F and vector search over HTTP Range reads.",
+    },
     vector: embeddingFloat32Array,
     metadata: { category: "storage", year: 2026 },
   },
 ]);
 
-// Hybrid BM25 + vector search fused with Reciprocal Rank Fusion
+// Hybrid BM25F + vector search fused with Reciprocal Rank Fusion
 const hits = await index.search({
-  text: "SQLite R2 range reads",
+  text: "disaggregat* r2 range",
   vector: queryEmbedding,
   filter: { category: "storage", year: { $gte: 2025 } },
+  fieldWeights: { title: 3.0, body: 1.0 },
+  prefixMatching: true,
+  fuzzyMaxEdits: 1,
+  includeSnippets: true,
   topK: 10,
   nprobe: 8,
   fusion: { mode: "rrf", k: 60 },
-});</code></pre>
+});
+
+// Optional: await background compaction before process shutdown
+if (up.compactionScheduled) await index.waitForCompaction();</code></pre>
         </div>
       </section>
 
@@ -257,6 +269,12 @@ const hits = await index.search({
                 <td data-label="Type"><code>"sq8" | "bq1" | "pq8" | "f16"</code></td>
                 <td data-label="Default"><code>"sq8"</code></td>
                 <td data-label="Description">On-disk vector compression format stored inside Section 1.</td>
+              </tr>
+              <tr>
+                <th><code>analyzer</code></th>
+                <td data-label="Type"><code>"english" | "simple" | "turkish"</code></td>
+                <td data-label="Default"><code>"english"</code></td>
+                <td data-label="Description">Per-index text analyzer for locale-aware case folding (<code>İ</code>→<code>i</code>, <code>I</code>→<code>ı</code> in Turkish) and optional English stemming.</td>
               </tr>
               <tr>
                 <th><code>maxCacheBytes</code></th>
@@ -315,7 +333,17 @@ const hits = await index.search({
               <tr>
                 <th><code>index.upsert(docs)</code></th>
                 <td data-label="Returns"><code>UpsertResult</code></td>
-                <td data-label="Behavior">Writes immutable <code>.bidx</code> delta segment, CAS-advances <code>head.json</code>, and auto-compacts above threshold.</td>
+                <td data-label="Behavior">Writes immutable <code>.bidx</code> delta segment, CAS-advances <code>head.json</code>, and schedules non-blocking background compaction above threshold.</td>
+              </tr>
+              <tr>
+                <th><code>index.waitForCompaction()</code></th>
+                <td data-label="Returns"><code>CompactResult | null</code></td>
+                <td data-label="Behavior">Awaits any in-flight background compaction task and refreshes the manifest.</td>
+              </tr>
+              <tr>
+                <th><code>index.isCompacting()</code></th>
+                <td data-label="Returns"><code>boolean</code></td>
+                <td data-label="Behavior">Whether a background compaction task is currently running.</td>
               </tr>
               <tr>
                 <th><code>index.queueUpsert(docs)</code></th>
@@ -543,13 +571,13 @@ PYTHONPATH=bindings/python/python pytest bindings/python/tests -v</code></pre>
 
       <section id="stability" class="doc-section" tabindex="-1">
         <h2>Stability &amp; Known Limits</h2>
-        <p>Buckseek is currently <strong>pre-1.0 (<code>0.1.0</code>) / alpha</strong>. Wire Format v1 is verified in CI across Rust (with <code>proptest</code> decoder fuzzing), Node 22, Bun, Cloudflare Workers WASM, Go, Python, and live MinIO S3 integration tests. Minor API changes may occur before <code>1.0.0</code>.</p>
+        <p>Buckseek is currently <strong>pre-1.0 (<code>0.1.0</code>) / alpha</strong>. Wire Format v2 (<code>SPEC_VERSION = 2</code>, <code>BIDX_VERSION = 2</code>, v1 read-compatible) is verified in CI across Rust (with <code>proptest</code> decoder fuzzing), Node 22, Bun, Cloudflare Workers WASM, Go, Python, and live MinIO S3 integration tests. Minor API changes may occur before <code>1.0.0</code>.</p>
         <ul>
           <li><strong>Batch-oriented writes:</strong> Use <code>queueUpsert()</code> / <code>flush()</code> for high-frequency ingestion so small writes coalesce into fewer delta segments.</li>
-          <li><strong>Fuzzy/prefix scan cost:</strong> FST prefix and Damerau-Levenshtein fuzzy scans run per field; keep <code>fuzzyMaxEdits</code> at <code>1</code> on very large vocabularies.</li>
-          <li><strong>English stemmer:</strong> Built-in Porter-style stemming targets English ASCII tokens while preserving short tokens, digit-containing identifiers (<code>r2</code>, <code>s3</code>, <code>sq8</code>), and non-ASCII text.</li>
-          <li><strong>Read-only HTTP/WASM transports:</strong> Static HTTP/CDN stores reject writes with <code>ERR_READ_ONLY</code>; Workers isolates default to a 24 MiB LRU cache.</li>
-          <li><strong>Best-effort auto-compaction:</strong> Under concurrent CAS races, the upsert stays committed with <code>compacted: false</code> and a later write retries compaction.</li>
+          <li><strong>Fast FST fuzzy lookup:</strong> Fuzzy queries run via <code>fst::automaton::Levenshtein</code> (capped at <code>fuzzyMaxEdits = 2</code>) plus O(len) adjacent-transposition probes—no full-dictionary scans.</li>
+          <li><strong>Language analyzers:</strong> Select <code>english</code> (Porter-style stemming), <code>simple</code> (Unicode lowercase only), or <code>turkish</code> (locale-aware <code>İ</code>→<code>i</code>, <code>I</code>→<code>ı</code> folding, no English stemming).</li>
+          <li><strong>Read-only HTTP/WASM transports:</strong> Static HTTP/CDN stores reject writes with <code>ERR_READ_ONLY</code>; Workers isolates default to a 24 MiB LRU cache and do not spawn background compaction threads.</li>
+          <li><strong>Non-blocking background compaction:</strong> On native runtimes, threshold-triggered compaction runs asynchronously so <code>upsert()</code> returns immediately with <code>compactionScheduled: true</code>. Call <code>waitForCompaction()</code> before shutdown if needed.</li>
         </ul>
       </section>
 
@@ -580,7 +608,7 @@ PYTHONPATH=bindings/python/python pytest bindings/python/tests -v</code></pre>
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <span>Buckseek · MIT OR Apache-2.0 · Wire Format v1</span>
+      <span>Buckseek · MIT OR Apache-2.0 · Wire Format v2</span>
       <div class="footer-links">
         <a href="index.html">Overview</a>
         <a href="docs.html">Docs</a>

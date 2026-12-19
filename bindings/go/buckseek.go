@@ -21,6 +21,7 @@ type Config struct {
 	Dimensions          int    `json:"dimensions,omitempty"`
 	Metric              string `json:"metric,omitempty"`
 	Quantization        string `json:"quantization,omitempty"`
+	Analyzer            string `json:"analyzer,omitempty"`
 	MaxCacheBytes       int    `json:"maxCacheBytes,omitempty"`
 	ReadOnly            bool   `json:"readOnly,omitempty"`
 	CompactionThreshold int    `json:"compactionThreshold,omitempty"`
@@ -66,11 +67,12 @@ type SearchHit struct {
 }
 
 type UpsertResult struct {
-	Generation  uint64 `json:"generation"`
-	SegmentKey  string `json:"segmentKey"`
-	DocsIndexed int    `json:"docsIndexed"`
-	TotalDocs   uint64 `json:"totalDocs"`
-	Compacted   bool   `json:"compacted"`
+	Generation          uint64 `json:"generation"`
+	SegmentKey          string `json:"segmentKey"`
+	DocsIndexed         int    `json:"docsIndexed"`
+	TotalDocs           uint64 `json:"totalDocs"`
+	CompactionScheduled bool   `json:"compactionScheduled"`
+	NeedsCompaction     bool   `json:"needsCompaction"`
 }
 
 type DeleteResult struct {
@@ -227,4 +229,12 @@ func (idx *Index) Compact(_ context.Context) (*CompactResult, error) {
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (idx *Index) WaitForCompaction(_ context.Context) (*CompactResult, error) {
+	var res *CompactResult
+	if err := parseEnvelope(C.buckseek_wait_for_compaction(idx.handle), &res); err != nil {
+		return nil, err
+	}
+	return res, nil
 }

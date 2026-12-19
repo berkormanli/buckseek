@@ -10,9 +10,9 @@
     } catch {}
   </script>
   <title>Buckseek — Zero-server hybrid search on object storage</title>
-  <meta name="description" content="Hybrid BM25 + vector search engine backed purely by AWS S3, Cloudflare R2, MinIO, or any HTTP Range CDN. Single Rust core for Node, Workers, Python, and Go.">
+  <meta name="description" content="Hybrid multi-field BM25F + vector search engine backed purely by AWS S3, Cloudflare R2, MinIO, or any HTTP Range CDN. Wire Format v2 with English/Simple/Turkish analyzers, FST Levenshtein fuzzy search, and non-blocking compaction.">
   <meta property="og:title" content="Buckseek — Zero-server hybrid search on object storage">
-  <meta property="og:description" content="Hybrid BM25 + vector search via ≤ 6 coalesced HTTP Range GET requests. Zero always-on search clusters.">
+  <meta property="og:description" content="Hybrid BM25F + vector search via ≤ 6 coalesced HTTP Range GET requests. Zero always-on search clusters.">
   <meta property="og:image" content="assets/buckseek-og-dark.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/favicon.ico" sizes="48x48">
@@ -80,7 +80,7 @@
   <main id="main">
     <section class="hero">
       <div class="container">
-        <div class="kicker">Wire Format v1 · Rust Core · S3 / R2 / HTTP Range</div>
+        <div class="kicker">Wire Format v2 · Rust Core · S3 / R2 / HTTP Range</div>
         <h1>Hybrid search directly from object storage.</h1>
         <p class="hero-lead">
           Buckseek is a zero-server BM25 and vector search engine backed purely by static object storage. Queries run in ~80–250 ms cold using 3–5 coalesced HTTP <code>Range</code> GET requests — no always-on clusters, no full-index downloads, and no coordinator to operate.
@@ -151,7 +151,7 @@
           <div class="cap-cell">
             <div class="kicker">01 · Hybrid Ranking</div>
             <h3>BM25F + IVF-ANN with RRF</h3>
-            <p>Combines multi-field BM25F scoring (Porter stemming, prefix/wildcard, typo tolerance, and <code>&lt;mark&gt;</code> snippets) with quantized vector similarity fused via RRF (<code>k=60</code>) or weighted sum, pre-filtered by <code>RoaringBitmap</code> metadata indexes.</p>
+            <p>Combines multi-field BM25F scoring (per-index <code>english</code>/<code>simple</code>/<code>turkish</code> analyzers, FST prefix &amp; <code>Levenshtein</code> automaton fuzzy search, and <code>&lt;mark&gt;</code> snippets) with quantized vector similarity fused via RRF (<code>k=60</code>) or weighted sum.</p>
           </div>
           <div class="cap-cell">
             <div class="kicker">02 · Storage Layout</div>
@@ -161,7 +161,7 @@
           <div class="cap-cell">
             <div class="kicker">03 · Concurrency</div>
             <h3>Lock-free <code>If-Match</code> CAS writes</h3>
-            <p>Upserts append immutable delta segments under <code>segments/delta/</code> and commit via optimistic ETag compare-and-swap on <code>manifests/head.json</code>, with client-side write batching (<code>queueUpsert</code> / <code>flush</code>) and threshold-triggered auto-compaction.</p>
+            <p>Upserts append immutable delta segments under <code>segments/delta/</code> and commit via optimistic ETag compare-and-swap on <code>manifests/head.json</code>, with client-side write batching (<code>queueUpsert</code> / <code>flush</code>) and non-blocking background auto-compaction.</p>
           </div>
           <div class="cap-cell">
             <div class="kicker">04 · Portability</div>
@@ -201,21 +201,27 @@ const index = await openIndex({
   bucket: "s3://my-bucket/docs-index",
   dimensions: 1536,
   metric: "cosine",
+  analyzer: "english", // or "simple" | "turkish"
 });
 
 await index.upsert([
   {
     id: "doc-42",
-    text: "Disaggregated SQLite storage on Cloudflare R2 with HTTP Range reads",
+    fields: {
+      title: "Disaggregated Storage on R2",
+      body: "Hybrid BM25F and vector search over HTTP Range reads.",
+    },
     vector: embeddingFloat32Array,
     metadata: { category: "storage", year: 2026 },
   },
 ]);
 
 const hits = await index.search({
-  text: "SQLite R2 range reads",
+  text: "disaggregat* r2 range",
   vector: queryEmbedding,
   filter: { category: "storage" },
+  fieldWeights: { title: 3.0, body: 1.0 },
+  includeSnippets: true,
   topK: 10,
   fusion: { mode: "rrf", k: 60 },
 });</code></pre>
@@ -316,7 +322,7 @@ hits, err := idx.Search(ctx, buckseek.Query{
     <section class="section" id="format">
       <div class="container">
         <div class="section-head">
-          <div class="kicker">Wire Format v1</div>
+          <div class="kicker">Wire Format v2 (v1 compatible)</div>
           <h2>The <code>.bidx</code> segment blueprint.</h2>
           <p>All integers are Little-Endian. Every compressed block carries a Castagnoli CRC-32C checksum. Readers never observe torn data because segments are strictly write-once.</p>
         </div>
@@ -333,8 +339,8 @@ hits, err := idx.Search(ctx, buckseek.Query{
             <span class="bp-meta">CRC-32C per block</span>
           </div>
           <div class="bp-row" role="listitem">
-            <span class="bp-name">Section 2 · BM25</span>
-            <span class="bp-desc">Delta-encoded LEB128 varint <code>(doc_id, tf)</code> posting blocks compressed with Zstandard</span>
+            <span class="bp-name">Section 2 · BM25F</span>
+            <span class="bp-desc">Field-scoped (<code>field\0term</code>) delta-encoded LEB128 varint <code>(doc_id, tf)</code> posting blocks compressed with Zstandard</span>
             <span class="bp-meta">zstd + CRC-32C</span>
           </div>
           <div class="bp-row" role="listitem">
@@ -349,7 +355,7 @@ hits, err := idx.Search(ctx, buckseek.Query{
           </div>
           <div class="bp-row" role="listitem">
             <span class="bp-name">Section 5 · Directory</span>
-            <span class="bp-desc">Compact FST term dictionary, byte-range offset maps, doc lengths, and inline IVF centroids</span>
+            <span class="bp-desc">Compact FST term dictionary (supports prefix &amp; <code>Levenshtein</code> automaton), byte-range tables, per-field BM25F lengths, and inline IVF centroids</span>
             <span class="bp-meta">1 RTT bootstrap</span>
           </div>
           <div class="bp-row" role="listitem">
@@ -449,7 +455,7 @@ PYTHONPATH=bindings/python/python pytest bindings/python/tests -v</code></pre>
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <span>Buckseek · MIT OR Apache-2.0 · Wire Format v1</span>
+      <span>Buckseek · MIT OR Apache-2.0 · Wire Format v2</span>
       <div class="footer-links">
         <a href="index.html">Overview</a>
         <a href="docs.html">Docs</a>

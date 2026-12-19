@@ -1,25 +1,60 @@
 //! Unicode tokenizer, Porter-style English stemmer, Damerau-Levenshtein fuzzy distance,
 //! multi-field BM25F scoring, and snippet generation.
 
+use crate::types::TextAnalyzer;
 use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
 
-/// Tokenize text using Unicode word boundaries and lowercase ASCII/Unicode normalization.
-pub fn tokenize(text: &str) -> Vec<String> {
+/// Locale-aware lowercasing for the configured `TextAnalyzer`.
+/// Turkish mode folds `I\u{0307}` → `i`, `İ` (U+0130) → `i`, and dotless `I` (U+0049) → `ı`.
+pub fn lowercase_for(text: &str, analyzer: TextAnalyzer) -> String {
+    if analyzer != TextAnalyzer::Turkish {
+        return text.to_lowercase();
+    }
+    let mut out = String::with_capacity(text.len() + 2);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            'I' => {
+                if matches!(chars.peek(), Some('\u{0307}')) {
+                    chars.next();
+                    out.push('i');
+                } else {
+                    out.push('ı');
+                }
+            }
+            'İ' => out.push('i'),
+            other => {
+                for lc in other.to_lowercase() {
+                    out.push(lc);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Tokenize text using Unicode word boundaries and analyzer-specific lowercasing.
+pub fn tokenize_for(text: &str, analyzer: TextAnalyzer) -> Vec<String> {
     text.unicode_words()
-        .map(|w| w.to_lowercase())
+        .map(|w| lowercase_for(w, analyzer))
         .filter(|w| !w.is_empty())
         .collect()
 }
 
-/// Parse query text into `(lowercased_term, is_trailing_wildcard)` pairs using Unicode word bounds.
-pub fn parse_query_terms(text: &str) -> Vec<(String, bool)> {
+/// Tokenize text using Unicode word boundaries and default lowercasing.
+pub fn tokenize(text: &str) -> Vec<String> {
+    tokenize_for(text, TextAnalyzer::English)
+}
+
+/// Parse query text into `(lowercased_term, is_trailing_wildcard)` pairs using analyzer lowercasing.
+pub fn parse_query_terms_for(text: &str, analyzer: TextAnalyzer) -> Vec<(String, bool)> {
     let mut out = Vec::new();
     for (idx, word) in text.split_word_bound_indices() {
         if !word.chars().any(|c| c.is_alphanumeric()) {
             continue;
         }
-        let lower = word.to_lowercase();
+        let lower = lowercase_for(word, analyzer);
         if lower.is_empty() {
             continue;
         }
@@ -28,6 +63,21 @@ pub fn parse_query_terms(text: &str) -> Vec<(String, bool)> {
         out.push((lower, is_wildcard));
     }
     out
+}
+
+/// Parse query text into `(lowercased_term, is_trailing_wildcard)` pairs using Unicode word bounds.
+pub fn parse_query_terms(text: &str) -> Vec<(String, bool)> {
+    parse_query_terms_for(text, TextAnalyzer::English)
+}
+
+/// Apply analyzer-specific normalization/stemming.
+/// Only `TextAnalyzer::English` runs the Porter-style English stemmer; `Simple` and `Turkish`
+/// perform locale-aware case folding with zero suffix stripping.
+pub fn stem_for(word: &str, analyzer: TextAnalyzer) -> String {
+    match analyzer {
+        TextAnalyzer::English => stem(word),
+        TextAnalyzer::Simple | TextAnalyzer::Turkish => lowercase_for(word, analyzer),
+    }
 }
 
 /// Pure-Rust Porter-style English stemmer (WASM-safe, zero dependencies).
@@ -204,12 +254,13 @@ pub fn term_frequencies(text: &str) -> (HashMap<String, u32>, u32) {
     (tf, total)
 }
 
-/// Count term frequencies expanded with stemmed forms (for FST indexing).
+/// Count term frequencies expanded with analyzer-specific stems (if any).
 /// Document length counts actual surface tokens, never inflated by duplicate stems.
-pub fn term_frequencies_expanded(text: &str) -> (HashMap<String, u32>, u32) {
+pub fn term_frequencies_for(text: &str, analyzer: TextAnalyzer) -> (HashMap<String, u32>, u32) {
     let mut tf = HashMap::new();
     let mut total = 0u32;
-    for (surface, st) in tokenize_with_stems(text) {
+    for surface in tokenize_for(text, analyzer) {
+        let st = stem_for(&surface, analyzer);
         if st != surface {
             *tf.entry(st).or_insert(0) += 1;
         }
@@ -217,6 +268,12 @@ pub fn term_frequencies_expanded(text: &str) -> (HashMap<String, u32>, u32) {
         total += 1;
     }
     (tf, total)
+}
+
+/// Count term frequencies expanded with stemmed forms (for FST indexing).
+/// Document length counts actual surface tokens, never inflated by duplicate stems.
+pub fn term_frequencies_expanded(text: &str) -> (HashMap<String, u32>, u32) {
+    term_frequencies_for(text, TextAnalyzer::English)
 }
 
 /// Optimal string alignment (Damerau-Levenshtein) edit distance supporting
@@ -297,8 +354,14 @@ pub fn bm25f_score(pseudo_tf: f32, df: u32, total_docs: u32, k1: f32) -> f32 {
     idf * (pseudo_tf * (k1 + 1.0)) / (pseudo_tf + k1)
 }
 
-/// Generate a highlighted excerpt (`<mark>...</mark>`) around the densest match window.
-pub fn generate_snippet(text: &str, query_terms: &[String], max_chars: usize) -> String {
+/// Generate a highlighted excerpt (`<mark>...</mark>`) around the densest match window
+/// using analyzer-specific case folding and optional stemming.
+pub fn generate_snippet_for(
+    text: &str,
+    query_terms: &[String],
+    analyzer: TextAnalyzer,
+    max_chars: usize,
+) -> String {
     let text = text.trim();
     if text.is_empty() {
         return String::new();
@@ -307,15 +370,15 @@ pub fn generate_snippet(text: &str, query_terms: &[String], max_chars: usize) ->
     let normalized_queries: Vec<(String, String)> = query_terms
         .iter()
         .map(|q| {
-            let clean = q.trim_end_matches('*').to_lowercase();
-            let st = stem(&clean);
+            let clean = lowercase_for(q.trim_end_matches('*'), analyzer);
+            let st = stem_for(&clean, analyzer);
             (clean, st)
         })
         .filter(|(q, _)| !q.is_empty())
         .collect();
 
     let is_match = |token_lower: &str| -> bool {
-        let tok_stem = stem(token_lower);
+        let tok_stem = stem_for(token_lower, analyzer);
         normalized_queries.iter().any(|(q, q_stem)| {
             token_lower == q
                 || tok_stem == *q_stem
@@ -334,7 +397,7 @@ pub fn generate_snippet(text: &str, query_terms: &[String], max_chars: usize) ->
         if !is_word {
             continue;
         }
-        let lower = word.to_lowercase();
+        let lower = lowercase_for(word, analyzer);
         let matched = !normalized_queries.is_empty() && is_match(&lower);
         word_spans.push((byte_idx, byte_idx + word.len(), matched));
     }
@@ -436,6 +499,11 @@ pub fn generate_snippet(text: &str, query_terms: &[String], max_chars: usize) ->
     out
 }
 
+/// Generate a highlighted excerpt using default English analyzer rules.
+pub fn generate_snippet(text: &str, query_terms: &[String], max_chars: usize) -> String {
+    generate_snippet_for(text, query_terms, TextAnalyzer::English, max_chars)
+}
+
 fn char_to_byte(s: &str, char_idx: usize) -> usize {
     s.char_indices().nth(char_idx).map(|(b, _)| b).unwrap_or(s.len())
 }
@@ -488,6 +556,31 @@ mod tests {
         let s_f = bm25f_score(2.0 / norm, 2, 1000, k1);
         assert!((s_f - rare).abs() < 1e-5);
         assert!(bm25f_score(6.0, 2, 1000, k1) > bm25f_score(2.0, 2, 1000, k1));
+    }
+
+    #[test]
+    fn test_turkish_and_simple_analyzers() {
+        assert_eq!(lowercase_for("İSTANBUL", TextAnalyzer::Turkish), "istanbul");
+        assert_eq!(lowercase_for("IŞIK", TextAnalyzer::Turkish), "ışık");
+        assert_eq!(lowercase_for("ISIK", TextAnalyzer::Turkish), "ısık");
+        assert_eq!(lowercase_for("I\u{0307}stanbul", TextAnalyzer::Turkish), "istanbul");
+
+        // No English stemming under Simple or Turkish
+        assert_eq!(stem_for("kitaplar", TextAnalyzer::Turkish), "kitaplar");
+        assert_eq!(stem_for("çalışıyor", TextAnalyzer::Turkish), "çalışıyor");
+        assert_eq!(stem_for("building", TextAnalyzer::Turkish), "building");
+        assert_eq!(stem_for("building", TextAnalyzer::Simple), "building");
+        assert_eq!(stem_for("istanbul", TextAnalyzer::Turkish), "istanbul");
+
+        // Turkish snippet preserves original casing while matching locale-folded term
+        let snip = generate_snippet_for(
+            "İSTANBUL ve IŞIK üzerine araştırma notları.",
+            &["istanbul".into(), "ışık".into()],
+            TextAnalyzer::Turkish,
+            80,
+        );
+        assert!(snip.contains("<mark>İSTANBUL</mark>"), "got: {snip}");
+        assert!(snip.contains("<mark>IŞIK</mark>"), "got: {snip}");
     }
 
     #[test]

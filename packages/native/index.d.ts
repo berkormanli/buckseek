@@ -8,4 +8,6 @@ export declare class NativeIndex {
   search(queryJson: string): Promise<string>;
   refresh(): Promise<boolean>;
   compact(): Promise<string>;
+  waitForCompaction(): Promise<string | null>;
+  isCompacting(): Promise<boolean>;
 }

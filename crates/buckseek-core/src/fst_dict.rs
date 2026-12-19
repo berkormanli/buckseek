@@ -1,9 +1,106 @@
 //! FST term dictionary mapping normalized (and optional field-scoped `"{field}\0{term}"`)
-//! terms to posting entry indices, with prefix and Damerau-Levenshtein fuzzy lookup.
+//! terms to posting entry indices, with FST prefix and Levenshtein automaton fuzzy lookup.
 
 use crate::error::{BuckseekError, Result};
 use crate::tokenizer::damerau_levenshtein;
-use fst::{IntoStreamer, Map, MapBuilder, Streamer};
+use fst::automaton::Levenshtein;
+use fst::{Automaton, IntoStreamer, Map, MapBuilder, Streamer};
+use std::collections::BTreeMap;
+
+/// Automaton adapter that matches an exact byte prefix (e.g. `"{field}\0"`) and then
+/// delegates directly to an inner FST automaton (e.g. `Levenshtein`) so `Map::search`
+/// traverses only matching arcs instead of scanning the dictionary.
+struct PrefixedAutomaton<'a, A> {
+    prefix: &'a [u8],
+    inner: A,
+}
+
+impl<'a, A: Automaton> PrefixedAutomaton<'a, A> {
+    fn new(prefix: &'a [u8], inner: A) -> Self {
+        Self { prefix, inner }
+    }
+}
+
+enum PrefixedState<S> {
+    Prefix(usize),
+    Inner(S),
+    Dead,
+}
+
+impl<A: Automaton> Automaton for PrefixedAutomaton<'_, A> {
+    type State = PrefixedState<A::State>;
+
+    #[inline]
+    fn start(&self) -> Self::State {
+        if self.prefix.is_empty() {
+            PrefixedState::Inner(self.inner.start())
+        } else {
+            PrefixedState::Prefix(0)
+        }
+    }
+
+    #[inline]
+    fn is_match(&self, state: &Self::State) -> bool {
+        match state {
+            PrefixedState::Inner(s) => self.inner.is_match(s),
+            _ => false,
+        }
+    }
+
+    #[inline]
+    fn can_match(&self, state: &Self::State) -> bool {
+        match state {
+            PrefixedState::Prefix(_) => true,
+            PrefixedState::Inner(s) => self.inner.can_match(s),
+            PrefixedState::Dead => false,
+        }
+    }
+
+    #[inline]
+    fn accept(&self, state: &Self::State, byte: u8) -> Self::State {
+        match state {
+            PrefixedState::Prefix(i) => {
+                if byte == self.prefix[*i] {
+                    if *i + 1 == self.prefix.len() {
+                        PrefixedState::Inner(self.inner.start())
+                    } else {
+                        PrefixedState::Prefix(*i + 1)
+                    }
+                } else {
+                    PrefixedState::Dead
+                }
+            }
+            PrefixedState::Inner(s) => PrefixedState::Inner(self.inner.accept(s, byte)),
+            PrefixedState::Dead => PrefixedState::Dead,
+        }
+    }
+}
+
+/// Generate all single adjacent-transposition variants of `term` (O(len) lookups).
+fn adjacent_transpositions(term: &str) -> Vec<String> {
+    let chars: Vec<char> = term.chars().collect();
+    if chars.len() < 2 {
+        return Vec::new();
+    }
+    let mut out = Vec::with_capacity(chars.len() - 1);
+    for i in 0..chars.len() - 1 {
+        if chars[i] == chars[i + 1] {
+            continue;
+        }
+        let mut s = String::with_capacity(term.len());
+        for (j, &c) in chars.iter().enumerate() {
+            if j == i {
+                s.push(chars[i + 1]);
+            } else if j == i + 1 {
+                s.push(chars[i]);
+            } else {
+                s.push(c);
+            }
+        }
+        out.push(s);
+    }
+    out
+}
 
 /// Format a field-scoped FST term key (`"{field}\0{term}"`).
 #[inline]
@@ -99,36 +196,53 @@ impl TermDict {
         out
     }
 
-    /// Fuzzy search across unprefixed legacy terms using Damerau-Levenshtein distance.
+    /// Fast fuzzy search across unprefixed legacy terms using the FST `Levenshtein` automaton
+    /// plus O(word_len) adjacent-transposition probes for 1-edit transpositions.
     pub fn fuzzy_matches(&self, term: &str, max_edits: u8, limit: usize) -> Vec<(String, usize, usize)> {
         if max_edits == 0 || limit == 0 || term.is_empty() {
             return Vec::new();
         }
-        let max_d = max_edits as usize;
-        let term_len = term.chars().count();
-        let mut matches = Vec::new();
-        let mut stream = self.map.stream();
-        while let Some((k, v)) = stream.next() {
-            if k.contains(&0u8) {
-                continue;
-            }
-            let Ok(cand) = std::str::from_utf8(k) else {
-                continue;
-            };
-            if cand.chars().count().abs_diff(term_len) > max_d {
-                continue;
-            }
-            let d = damerau_levenshtein(term, cand);
-            if d > 0 && d <= max_d {
-                matches.push((cand.to_string(), v as usize, d));
+        let capped = max_edits.min(2);
+        let mut dedup: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+
+        if let Ok(lev) = Levenshtein::new(term, capped as u32) {
+            let mut stream = self.map.search(lev).into_stream();
+            while let Some((k, v)) = stream.next() {
+                if k.contains(&0u8) {
+                    continue;
+                }
+                let Ok(cand) = std::str::from_utf8(k) else {
+                    continue;
+                };
+                if cand == term {
+                    continue;
+                }
+                let d = damerau_levenshtein(term, cand);
+                if d > 0 && d <= capped as usize {
+                    dedup.entry(cand.to_string()).or_insert((v as usize, d));
+                }
             }
         }
+
+        if capped >= 1 {
+            for variant in adjacent_transpositions(term) {
+                if let Some(idx) = self.get(&variant) {
+                    dedup.entry(variant).or_insert((idx, 1));
+                }
+            }
+        }
+
+        let mut matches: Vec<(String, usize, usize)> = dedup
+            .into_iter()
+            .map(|(t, (idx, d))| (t, idx, d))
+            .collect();
         matches.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
         matches.truncate(limit);
         matches
     }
 
-    /// Field-scoped fuzzy search returning `(term, posting_idx, edit_distance)`.
+    /// Fast field-scoped fuzzy search using `PrefixedAutomaton<Levenshtein>` so only arcs
+    /// under `"{field}\0"` within the edit-distance DFA are traversed.
     pub fn field_fuzzy_matches(
         &self,
         field: &str,
@@ -139,28 +253,41 @@ impl TermDict {
         if max_edits == 0 || limit == 0 || term.is_empty() {
             return Vec::new();
         }
-        let max_d = max_edits as usize;
-        let term_len = term.chars().count();
+        let capped = max_edits.min(2);
         let prefix = format!("{field}\0");
         let pb = prefix.as_bytes();
         let strip = pb.len();
-        let mut matches = Vec::new();
-        let mut stream = self.map.range().ge(pb).into_stream();
-        while let Some((k, v)) = stream.next() {
-            if !k.starts_with(pb) {
-                break;
-            }
-            let Ok(cand) = std::str::from_utf8(&k[strip..]) else {
-                continue;
-            };
-            if cand.chars().count().abs_diff(term_len) > max_d {
-                continue;
-            }
-            let d = damerau_levenshtein(term, cand);
-            if d > 0 && d <= max_d {
-                matches.push((cand.to_string(), v as usize, d));
+        let mut dedup: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+
+        if let Ok(lev) = Levenshtein::new(term, capped as u32) {
+            let auto = PrefixedAutomaton::new(pb, lev);
+            let mut stream = self.map.search(auto).into_stream();
+            while let Some((k, v)) = stream.next() {
+                let Ok(cand) = std::str::from_utf8(&k[strip..]) else {
+                    continue;
+                };
+                if cand == term {
+                    continue;
+                }
+                let d = damerau_levenshtein(term, cand);
+                if d > 0 && d <= capped as usize {
+                    dedup.entry(cand.to_string()).or_insert((v as usize, d));
+                }
             }
         }
+
+        if capped >= 1 {
+            for variant in adjacent_transpositions(term) {
+                if let Some(idx) = self.field_get(field, &variant) {
+                    dedup.entry(variant).or_insert((idx, 1));
+                }
+            }
+        }
+
+        let mut matches: Vec<(String, usize, usize)> = dedup
+            .into_iter()
+            .map(|(t, (idx, d))| (t, idx, d))
+            .collect();
         matches.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
         matches.truncate(limit);
         matches
@@ -227,6 +354,45 @@ mod tests {
         assert_eq!(
             TermDict::from_bytes(vec![0xFF, 0x00, 0xAA]).unwrap_err().code(),
             "ERR_CORRUPT_BLOCK"
+        );
+    }
+
+    #[test]
+    fn test_fst_levenshtein_automaton_large_vocab() {
+        let mut terms: Vec<String> = (0..10_000)
+            .map(|i| field_term_key("body", &format!("token{i:05}")))
+            .collect();
+        terms.push(field_term_key("body", "buckseek"));
+        terms.push(field_term_key("body", "search"));
+        terms.push(field_term_key("title", "otherfield"));
+        terms.sort();
+        terms.dedup();
+
+        let dict = TermDict::from_bytes(build_fst(&terms).unwrap()).unwrap();
+
+        // Deletion ("bucksek" -> "buckseek")
+        let del = dict.field_fuzzy_matches("body", "bucksek", 1, 5);
+        assert_eq!(del.len(), 1);
+        assert_eq!(del[0].0, "buckseek");
+        assert_eq!(del[0].2, 1);
+
+        // Transposition ("serach" -> "search")
+        let trans = dict.field_fuzzy_matches("body", "serach", 1, 5);
+        assert_eq!(trans.len(), 1);
+        assert_eq!(trans[0].0, "search");
+        assert_eq!(trans[0].2, 1);
+
+        // Substitution + insertion (2 edits: "buxkseekk" -> "buckseek")
+        let two = dict.field_fuzzy_matches("body", "buxkseekk", 2, 5);
+        assert_eq!(two.len(), 1);
+        assert_eq!(two[0].0, "buckseek");
+        assert_eq!(two[0].2, 2);
+
+        // Field isolation: "otherfield" in title must not leak into body
+        assert!(dict.field_fuzzy_matches("body", "otherfild", 1, 5).is_empty());
+        assert_eq!(
+            dict.field_fuzzy_matches("title", "otherfild", 1, 5)[0].0,
+            "otherfield"
         );
     }
 }

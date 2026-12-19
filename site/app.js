@@ -136,13 +136,13 @@ if (!Object.hasOwn(HTMLElement.prototype, "focusGroup")) {
         {
           phase: "RTT 2 · Parallel Batch",
           title: "Coalesced Range GETs",
-          body: "Select top nprobe clusters + FST posting blocks + RoaringBitmap filter ranges. Gaps ≤ 16 KiB merge into one request and verify CRC-32C.",
+          body: "Select top nprobe clusters + FST prefix/Levenshtein posting blocks + RoaringBitmap filter ranges. Gaps ≤ 16 KiB merge into one request and verify CRC-32C.",
           code: "GET clusters + postings + bitmaps  (1 parallel batch)",
         },
         {
           phase: "RTT 3 · Hydrate",
-          title: "RRF Fusion & Top-K Docs",
-          body: "Score BM25F + asymmetric SQ8 in RAM, apply tombstones and RRF (k=60), then Range GET only the winning Doc Store blocks.",
+          title: "BM25F + RRF & Snippets",
+          body: "Score multi-field BM25F + asymmetric SQ8 in RAM, apply tombstones and RRF (k=60), Range GET winning Doc Store blocks, and emit <mark> snippets.",
           code: "GET doc_store[block_idx]  →  topK SearchHit[]",
         },
       ],
@@ -177,8 +177,8 @@ if (!Object.hasOwn(HTMLElement.prototype, "focusGroup")) {
       steps: [
         {
           phase: "Step 1 · Build",
-          title: "Write Delta Segment",
-          body: "Pack new docs into a self-contained immutable .bidx file under segments/delta/. Docs < 2,000 use the flat quantized fast path.",
+          title: "Batch & Write Delta Segment",
+          body: "Optionally buffer docs via queueUpsert(), then pack them into an immutable .bidx v2 file under segments/delta/. Docs < 2,000 use the flat fast path.",
           code: "PUT segments/delta/<16hex>.bidx  (CRC-32C sealed)",
         },
         {
@@ -189,8 +189,8 @@ if (!Object.hasOwn(HTMLElement.prototype, "focusGroup")) {
         },
         {
           phase: "Step 3 · CAS Commit",
-          title: "Atomic Head Swap",
-          body: "Advance manifests/head.json via If-Match: <prev_etag>. On 412 Precondition Failed, reload, merge delta pointer, and retry.",
+          title: "Atomic Swap & Async Trigger",
+          body: "Advance manifests/head.json via If-Match. If deltas exceed compactionThreshold, schedule background compaction without blocking (compactionScheduled: true).",
           code: "PUT manifests/head.json  If-Match: <prev_etag>",
         },
       ],
@@ -214,7 +214,7 @@ if (!Object.hasOwn(HTMLElement.prototype, "focusGroup")) {
         {
           phase: "Step 3 · Swap & GC",
           title: "Promote & Delete Old Keys",
-          body: "CAS-swap head.json to point solely to the new base segment, then delete superseded delta segments and obsolete tombstones.",
+          body: "Runs asynchronously on native runtimes (await via waitForCompaction() if needed). CAS-swaps head.json to the new base segment and deletes superseded deltas.",
           code: "DELETE old delta/*.bidx & tombstones/*.tomb",
         },
       ],
