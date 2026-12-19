@@ -1,0 +1,11 @@
+/target/
+**/node_modules/
+**/__pycache__/
+**/.pytest_cache/
+*.pyc
+.DS_Store
+*.tmp.buckseek
+.buckseek-etags.json
+packages/native/*.node
+packages/wasm/pkg-node/
+packages/wasm/pkg-bundler/

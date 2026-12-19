@@ -1,0 +1,11 @@
+{
+  "name": "buckseek-workspace",
+  "private": true,
+  "packageManager": "pnpm@10.29.2",
+  "scripts": {
+    "build:native": "pnpm --filter @buckseek/native build",
+    "build:wasm": "pnpm --filter @buckseek/wasm build",
+    "test": "pnpm --filter buckseek test",
+    "test:all": "./scripts/test-all.sh"
+  }
+}

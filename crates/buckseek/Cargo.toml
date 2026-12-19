@@ -1,0 +1,23 @@
+[package]
+name = "buckseek"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+s3 = ["buckseek-storage/s3"]
+http = ["buckseek-storage/http"]
+
+[dependencies]
+async-trait.workspace = true
+buckseek-core.workspace = true
+buckseek-storage.workspace = true
+buckseek-index.workspace = true
+buckseek-query.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+futures.workspace = true

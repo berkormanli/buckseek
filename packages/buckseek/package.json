@@ -1,0 +1,21 @@
+{
+  "name": "buckseek",
+  "version": "0.1.0",
+  "description": "Zero-server hybrid BM25 + vector search engine backed by S3/R2 HTTP Range reads",
+  "type": "module",
+  "main": "./src/index.mjs",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.mjs"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@buckseek/native": "workspace:*",
+    "@buckseek/wasm": "workspace:*"
+  }
+}

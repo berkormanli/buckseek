@@ -1,0 +1,23 @@
+{
+  "name": "@buckseek/wasm",
+  "version": "0.1.0",
+  "description": "Buckseek WASM hybrid search engine with Cloudflare R2 range binding",
+  "type": "module",
+  "main": "./pkg-node/buckseek_wasm.js",
+  "types": "./pkg-node/buckseek_wasm.d.ts",
+  "exports": {
+    ".": {
+      "workerd": "./pkg-bundler/buckseek_wasm.js",
+      "browser": "./pkg-bundler/buckseek_wasm.js",
+      "node": "./pkg-node/buckseek_wasm.js",
+      "default": "./pkg-node/buckseek_wasm.js"
+    }
+  },
+  "scripts": {
+    "build": "wasm-pack build ../../crates/buckseek-wasm --target nodejs --out-dir ../../packages/wasm/pkg-node && wasm-pack build ../../crates/buckseek-wasm --target bundler --out-dir ../../packages/wasm/pkg-bundler"
+  },
+  "files": [
+    "pkg-node",
+    "pkg-bundler"
+  ]
+}

@@ -1,0 +1,336 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const SPEC_VERSION: u32 = 1;
+pub const DEFAULT_BLOCK_SIZE_BYTES: usize = 65_536;
+pub const DEFAULT_COMPACTION_THRESHOLD: usize = 16;
+pub const DEFAULT_SMALL_SEGMENT_THRESHOLD: usize = 2_000;
+pub const DEFAULT_WORKERS_CACHE_BYTES: usize = 25_165_824;
+pub const DEFAULT_NATIVE_CACHE_BYTES: usize = 134_217_728;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Metric {
+    Cosine,
+    Dot,
+    L2,
+}
+
+impl Default for Metric {
+    fn default() -> Self {
+        Self::Cosine
+    }
+}
+
+impl Metric {
+    pub fn to_u8(self) -> u8 {
+        match self {
+            Self::Cosine => 0,
+            Self::Dot => 1,
+            Self::L2 => 2,
+        }
+    }
+
+    pub fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Cosine),
+            1 => Some(Self::Dot),
+            2 => Some(Self::L2),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Quantization {
+    Sq8,
+    Bq1,
+    Pq8,
+    F16,
+}
+
+impl Default for Quantization {
+    fn default() -> Self {
+        Self::Sq8
+    }
+}
+
+impl Quantization {
+    pub fn to_u8(self) -> u8 {
+        match self {
+            Self::Sq8 => 0,
+            Self::Bq1 => 1,
+            Self::Pq8 => 2,
+            Self::F16 => 3,
+        }
+    }
+
+    pub fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::Sq8),
+            1 => Some(Self::Bq1),
+            2 => Some(Self::Pq8),
+            3 => Some(Self::F16),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Bm25Config {
+    pub k1: f32,
+    pub b: f32,
+    pub tokenizer: String,
+}
+
+impl Default for Bm25Config {
+    fn default() -> Self {
+        Self {
+            k1: 1.2,
+            b: 0.75,
+            tokenizer: "unicode_default".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FormatConfig {
+    pub spec_version: u32,
+    pub dimensions: usize,
+    pub metric: Metric,
+    pub vector_quantization: Quantization,
+    pub bm25: Bm25Config,
+    pub block_size_bytes: usize,
+}
+
+impl FormatConfig {
+    pub fn new(dimensions: usize, metric: Metric, vector_quantization: Quantization) -> Self {
+        Self {
+            spec_version: SPEC_VERSION,
+            dimensions,
+            metric,
+            vector_quantization,
+            bm25: Bm25Config::default(),
+            block_size_bytes: DEFAULT_BLOCK_SIZE_BYTES,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SegmentMeta {
+    pub id: String,
+    pub key: String,
+    pub doc_count: u32,
+    pub dir_offset: u64,
+    pub dir_len: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Manifest {
+    pub spec_version: u32,
+    pub generation: u64,
+    pub total_docs: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub codebook_key: Option<String>,
+    pub updated_at: u64,
+    pub base_segments: Vec<SegmentMeta>,
+    pub delta_segments: Vec<SegmentMeta>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tombstones_key: Option<String>,
+}
+
+impl Manifest {
+    pub fn empty(updated_at: u64) -> Self {
+        Self {
+            spec_version: SPEC_VERSION,
+            generation: 0,
+            total_docs: 0,
+            codebook_key: None,
+            updated_at,
+            base_segments: Vec::new(),
+            delta_segments: Vec::new(),
+            tombstones_key: None,
+        }
+    }
+
+    pub fn all_segments(&self) -> impl Iterator<Item = &SegmentMeta> {
+        self.base_segments.iter().chain(self.delta_segments.iter())
+    }
+}
+
+pub type MetadataMap = BTreeMap<String, serde_json::Value>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Document {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vector: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<MetadataMap>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum FusionMode {
+    Rrf {
+        #[serde(default = "default_rrf_k")]
+        k: f32,
+    },
+    Weighted {
+        #[serde(default)]
+        alpha: f32,
+    },
+}
+
+fn default_rrf_k() -> f32 {
+    60.0
+}
+
+impl Default for FusionMode {
+    fn default() -> Self {
+        Self::Rrf { k: 60.0 }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vector: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<serde_json::Value>,
+    #[serde(default = "default_top_k", rename = "topK")]
+    pub top_k: usize,
+    #[serde(default = "default_nprobe")]
+    pub nprobe: usize,
+    #[serde(default)]
+    pub fusion: FusionMode,
+    #[serde(default = "default_true", rename = "includeMetadata")]
+    pub include_metadata: bool,
+}
+
+fn default_top_k() -> usize {
+    10
+}
+
+fn default_nprobe() -> usize {
+    8
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for SearchQuery {
+    fn default() -> Self {
+        Self {
+            text: None,
+            vector: None,
+            filter: None,
+            top_k: 10,
+            nprobe: 8,
+            fusion: FusionMode::default(),
+            include_metadata: true,
+        }
+    }
+}
+
+impl SearchQuery {
+    pub fn hybrid(text: impl Into<String>, vector: Vec<f32>) -> Self {
+        Self {
+            text: Some(text.into()),
+            vector: Some(vector),
+            ..Self::default()
+        }
+    }
+
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: Some(text.into()),
+            ..Self::default()
+        }
+    }
+
+    pub fn vector(vector: Vec<f32>) -> Self {
+        Self {
+            vector: Some(vector),
+            ..Self::default()
+        }
+    }
+
+    pub fn top_k(mut self, k: usize) -> Self {
+        self.top_k = k;
+        self
+    }
+
+    pub fn nprobe(mut self, n: usize) -> Self {
+        self.nprobe = n;
+        self
+    }
+
+    pub fn filter(mut self, f: serde_json::Value) -> Self {
+        self.filter = Some(f);
+        self
+    }
+
+    pub fn fusion(mut self, fusion: FusionMode) -> Self {
+        self.fusion = fusion;
+        self
+    }
+
+    pub fn include_metadata(mut self, include: bool) -> Self {
+        self.include_metadata = include;
+        self
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub id: String,
+    pub score: f32,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "bm25Score")]
+    pub bm25_score: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none", rename = "vectorScore")]
+    pub vector_score: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<MetadataMap>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertResult {
+    pub generation: u64,
+    #[serde(rename = "segmentKey")]
+    pub segment_key: String,
+    #[serde(rename = "docsIndexed")]
+    pub docs_indexed: usize,
+    #[serde(rename = "totalDocs")]
+    pub total_docs: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeleteResult {
+    pub generation: u64,
+    #[serde(rename = "deletedCount")]
+    pub deleted_count: usize,
+    #[serde(rename = "tombstonesKey")]
+    pub tombstones_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompactResult {
+    pub generation: u64,
+    #[serde(rename = "baseSegmentKey")]
+    pub base_segment_key: Option<String>,
+    #[serde(rename = "totalDocs")]
+    pub total_docs: u64,
+    #[serde(rename = "reclaimedDocs")]
+    pub reclaimed_docs: u64,
+    #[serde(rename = "deletedObjects")]
+    pub deleted_objects: usize,
+    #[serde(rename = "retrainedCodebook")]
+    pub retrained_codebook: bool,
+}

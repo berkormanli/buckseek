@@ -1,0 +1,48 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/buckseek-core",
+    "crates/buckseek-storage",
+    "crates/buckseek-index",
+    "crates/buckseek-query",
+    "crates/buckseek",
+    "crates/buckseek-ffi",
+    "crates/buckseek-wasm",
+    "crates/buckseek-napi",
+    "crates/buckseek-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Buckseek Contributors"]
+
+[workspace.dependencies]
+async-trait = "0.1"
+bytes = "1.7"
+fst = "0.4"
+futures = "0.3"
+roaring = "0.10"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "1.0"
+unicode-segmentation = "1.12"
+zstd = "0.13"
+ruzstd = "0.7"
+tokio = { version = "1.40", features = ["sync", "rt", "macros", "time", "rt-multi-thread"] }
+object_store = { version = "0.11", features = ["aws"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Headers", "Request", "RequestInit", "RequestMode", "Response", "Window", "WorkerGlobalScope"] }
+napi = { version = "2.16", default-features = false, features = ["napi4", "async", "serde-json"] }
+napi-derive = "2.16"
+napi-build = "2.1"
+
+buckseek-core = { path = "crates/buckseek-core" }
+buckseek-storage = { path = "crates/buckseek-storage" }
+buckseek-index = { path = "crates/buckseek-index" }
+buckseek-query = { path = "crates/buckseek-query" }
+buckseek = { path = "crates/buckseek" }

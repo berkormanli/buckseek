@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem("color-scheme") ?? "light dark";
+    } catch {}
+  </script>
+  <title>Documentation — Buckseek</title>
+  <meta name="description" content="Complete reference documentation for Buckseek: mental model, installation, quickstart, configuration, unified cross-language API, runtimes, testing, and error codes.">
+  <meta property="og:title" content="Buckseek Documentation">
+  <meta property="og:image" content="assets/buckseek-og-dark.png">
+  <link rel="icon" href="assets/favicon.ico" sizes="48x48">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32x32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16x16.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
+  <link rel="manifest" href="site.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Sans:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <div class="scroll-progress" aria-hidden="true"></div>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="site-logo" href="index.html" aria-label="Buckseek home">
+        <img class="brand-mark-light" src="assets/buckseek-lockup-color.svg" alt="buckseek" width="136" height="32">
+        <img class="brand-mark-dark" src="assets/buckseek-lockup-color-dark.svg" alt="buckseek" width="136" height="32">
+      </a>
+
+      <div class="header-right">
+        <nav class="site-nav" aria-label="Primary">
+          <button
+            class="menu-button"
+            type="button"
+            popovertarget="site-menu"
+            popovertargetaction="toggle"
+            aria-controls="site-menu"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16"/>
+            </svg>
+            <span>Menu</span>
+          </button>
+
+          <ul id="site-menu" class="site-menu" popover="auto">
+            <li><a href="index.html">Overview</a></li>
+            <li><a href="docs.html" aria-current="page">Docs</a></li>
+            <li><a href="https://github.com/berkormanli/buckseek" target="_blank" rel="noopener noreferrer">GitHub ↗</a></li>
+          </ul>
+        </nav>
+
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle color theme">
+          <span class="theme-icon-to-dark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
+          </span>
+          <span class="theme-icon-to-light" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+            </svg>
+          </span>
+          <span class="sr-only">Toggle light or dark theme</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="container docs-layout">
+    <nav class="docs-toc" aria-label="Table of contents">
+      <div class="docs-toc-label">On this page</div>
+      <ul>
+        <li><a href="#mental-model">Mental Model</a></li>
+        <li><a href="#installation">Installation</a></li>
+        <li><a href="#quickstart">Quickstart</a></li>
+        <li><a href="#configuration">Configuration</a></li>
+        <li><a href="#core-api">Core API</a></li>
+        <li><a href="#runtimes">Runtime &amp; Deploy Guides</a></li>
+        <li><a href="#local-dev">Local Dev &amp; Testing</a></li>
+        <li><a href="#errors">Error Handling</a></li>
+        <li><a href="#specs">Specification Links</a></li>
+      </ul>
+    </nav>
+
+    <main id="main" class="docs-article">
+      <details class="mobile-toc">
+        <summary>Jump to section</summary>
+        <ul>
+          <li><a href="#mental-model">Mental Model</a></li>
+          <li><a href="#installation">Installation</a></li>
+          <li><a href="#quickstart">Quickstart</a></li>
+          <li><a href="#configuration">Configuration</a></li>
+          <li><a href="#core-api">Core API</a></li>
+          <li><a href="#runtimes">Runtime &amp; Deploy Guides</a></li>
+          <li><a href="#local-dev">Local Dev &amp; Testing</a></li>
+          <li><a href="#errors">Error Handling</a></li>
+          <li><a href="#specs">Specification Links</a></li>
+        </ul>
+      </details>
+
+      <header class="docs-hero">
+        <div class="kicker">Documentation · Wire Format v1</div>
+        <h1>How to use Buckseek</h1>
+        <p>Everything grounded in the repository specification: bucket layout, installation across five runtimes, unified API contract, deployment targets, local testing, and error taxonomy.</p>
+      </header>
+
+      <section id="mental-model" class="doc-section" tabindex="-1">
+        <h2>Mental Model</h2>
+        <p>An index in Buckseek is simply a prefix inside an S3-compatible bucket, a Cloudflare R2 bucket, or a static HTTP server supporting byte-range requests. There is no background daemon or coordinator process.</p>
+        <div class="code-panel">
+          <div class="code-header">
+            <span>bucket key layout</span>
+            <button type="button" class="copy-btn" data-copy>Copy</button>
+          </div>
+          <pre><code>&lt;prefix&gt;/
+├── format.json                     # Immutable schema (dims, metric, quantization)
+├── manifests/
+│   └── head.json                   # CAS-guarded pointer (If-Match ETag)
+├── codebooks/
+│   └── &lt;cb_id_8hex&gt;.cbook          # Trained IVF centroids
+├── segments/
+│   ├── base/&lt;seg_id_16hex&gt;.bidx    # Compacted base hybrid index segment
+│   └── delta/&lt;seg_id_16hex&gt;.bidx   # Small immutable delta segments
+└── tombstones/
+    └── &lt;gen_8hex&gt;.tomb             # RoaringBitmap of deleted internal doc IDs</code></pre>
+        </div>
+        <ul>
+          <li><strong>Immutability:</strong> All <code>.bidx</code> segments and <code>.cbook</code> codebooks are write-once. Readers reading an older manifest snapshot never see torn data.</li>
+          <li><strong>2-RTT cold, 0-RTT warm:</strong> Readers fetch the 32-byte trailer + compact directory once, then coalesce IVF clusters, BM25 postings, and filter bitmaps (merging gaps ≤ 16 KiB) into one parallel batch, then hydrate winning Doc Store blocks.</li>
+          <li><strong>Small-segment fast path:</strong> Delta segments with fewer than 2,000 docs skip IVF clustering and store a single contiguous flat quantized block fetched in 1 <code>Range</code> GET.</li>
+        </ul>
+      </section>
+
+      <section id="installation" class="doc-section" tabindex="-1">
+        <h2>Installation</h2>
+        <p>Buckseek uses <code>pnpm</code> for JavaScript tooling (never <code>npm</code>) and targets Rust 1.82+ with <code>wasm32-unknown-unknown</code>, Node 22+, Python 3.10+, and Go 1.23+.</p>
+        <div class="code-panel">
+          <div class="code-header">
+            <span>toolchains &amp; packages</span>
+            <button type="button" class="copy-btn" data-copy>Copy</button>
+          </div>
+          <pre><code># Rust target for Cloudflare Workers / WASM
+rustup target add wasm32-unknown-unknown
+
+# TypeScript / NAPI / WASM workspace (pnpm)
+pnpm install
+pnpm --filter @buckseek/native build
+pnpm --filter @buckseek/wasm build
+
+# Go CGO shared library
+cargo build --release -p buckseek-ffi
+
+# Python (PyO3 / Maturin wheel, or ctypes FFI bridge via target/release/libbuckseek_ffi)
+cd bindings/python &amp;&amp; maturin develop --release</code></pre>
+        </div>
+      </section>
+
+      <section id="quickstart" class="doc-section" tabindex="-1">
+        <h2>Quickstart</h2>
+        <p>Open an index against an S3 URI, Cloudflare <code>R2Bucket</code> binding, or read-only HTTP URL, upsert documents with text, vectors, and metadata, and execute a hybrid query.</p>
+        <div class="code-panel">
+          <div class="code-header">
+            <span>quickstart.ts</span>
+            <button type="button" class="copy-btn" data-copy>Copy</button>
+          </div>
+          <pre><code>import { openIndex } from "buckseek";
+
+const index = await openIndex({
+  bucket: "s3://my-bucket/docs-index",
+  dimensions: 1536,
+  metric: "cosine",
+  quantization: "sq8",
+});
+
+// Writes an immutable .bidx delta segment and CAS-updates manifests/head.json
+await index.upsert([
+  {
+    id: "doc-42",
+    text: "Disaggregated SQLite storage on Cloudflare R2 with HTTP Range reads",
+    vector: embeddingFloat32Array,
+    metadata: { category: "storage", year: 2026 },
+  },
+]);
+
+// Hybrid BM25 + vector search fused with Reciprocal Rank Fusion
+const hits = await index.search({
+  text: "SQLite R2 range reads",
+  vector: queryEmbedding,
+  filter: { category: "storage", year: { $gte: 2025 } },
+  topK: 10,
+  nprobe: 8,
+  fusion: { mode: "rrf", k: 60 },
+});</code></pre>
+        </div>
+      </section>
+
+      <section id="configuration" class="doc-section" tabindex="-1">
+        <h2>Configuration (<code>IndexConfig</code>)</h2>
+        <p><code>format.json</code> is created once on initialization with <code>If-None-Match: *</code> and locks vector dimensionality, distance metric, and quantization format for the index.</p>
+        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="cfg-caption">
+          <table>
+            <caption id="cfg-caption" class="sr-only">IndexConfig options reference</caption>
+            <thead>
+              <tr>
+                <th>Option</th>
+                <th>Type</th>
+                <th>Default</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th><code>bucket</code></th>
+                <td data-label="Type"><code>string | R2Bucket | HttpUrl</code></td>
+                <td data-label="Default"><em>required</em></td>
+                <td data-label="Description">S3 URI (<code>s3://bucket/prefix</code>), Cloudflare <code>R2Bucket</code>, or read-only HTTP/CDN base URL.</td>
+              </tr>
+              <tr>
+                <th><code>endpoint</code></th>
+                <td data-label="Type"><code>string?</code></td>
+                <td data-label="Default"><code>undefined</code></td>
+                <td data-label="Description">Custom S3, R2, or MinIO endpoint URL.</td>
+              </tr>
+              <tr>
+                <th><code>dimensions</code></th>
+                <td data-label="Type"><code>number</code></td>
+                <td data-label="Default"><em>required on init</em></td>
+                <td data-label="Description">Vector dimensionality (e.g., <code>384</code>, <code>768</code>, <code>1536</code>).</td>
+              </tr>
+              <tr>
+                <th><code>metric</code></th>
+                <td data-label="Type"><code>"cosine" | "dot" | "l2"</code></td>
+                <td data-label="Default"><code>"cosine"</code></td>
+                <td data-label="Description">Distance metric used for IVF training and scoring.</td>
+              </tr>
+              <tr>
+                <th><code>quantization</code></th>
+                <td data-label="Type"><code>"sq8" | "bq1" | "pq8" | "f16"</code></td>
+                <td data-label="Default"><code>"sq8"</code></td>
+                <td data-label="Description">On-disk vector compression format stored inside Section 1.</td>
+              </tr>
+              <tr>
+                <th><code>maxCacheBytes</code></th>
+                <td data-label="Type"><code>number</code></td>
+                <td data-label="Default"><code>134217728</code> / <code>25165824</code></td>
+                <td data-label="Description">Bounded LRU cache (128 MiB native / 24 MiB on Cloudflare Workers).</td>
+              </tr>
+              <tr>
+                <th><code>readOnly</code></th>
+                <td data-label="Type"><code>boolean</code></td>
+                <td data-label="Default"><code>false</code></td>
+                <td data-label="Description">Disables <code>upsert</code>, <code>delete</code>, and <code>compact</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="core-api" class="doc-section" tabindex="-1">
+        <h2>Core API</h2>
+        <h3>Index Methods</h3>
+        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="api-caption">
+          <table>
+            <caption id="api-caption" class="sr-only">Core Buckseek Index operations</caption>
+            <thead>
+              <tr>
+                <th>Method</th>
+                <th>Returns</th>
+                <th>Behavior</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th><code>openIndex(config)</code></th>
+                <td data-label="Returns"><code>Index</code></td>
+                <td data-label="Behavior">Loads <code>format.json</code> and <code>manifests/head.json</code> (or initializes empty writable index).</td>
+              </tr>
+              <tr>
+                <th><code>index.upsert(docs)</code></th>
+                <td data-label="Returns"><code>UpsertResult</code></td>
+                <td data-label="Behavior">Writes immutable <code>.bidx</code> delta segment and atomically advances <code>head.json</code> via <code>If-Match</code>.</td>
+              </tr>
+              <tr>
+                <th><code>index.delete(ids)</code></th>
+                <td data-label="Returns"><code>DeleteResult</code></td>
+                <td data-label="Behavior">Appends matching internal doc IDs to a RoaringBitmap tombstone object and CAS-updates <code>head.json</code>.</td>
+              </tr>
+              <tr>
+                <th><code>index.search(query)</code></th>
+                <td data-label="Returns"><code>SearchHit[]</code></td>
+                <td data-label="Behavior">Runs keyword-only, vector-only, or hybrid search via parallel coalesced HTTP <code>Range</code> GETs.</td>
+              </tr>
+              <tr>
+                <th><code>index.refresh()</code></th>
+                <td data-label="Returns"><code>boolean</code></td>
+                <td data-label="Behavior">Conditional <code>GET manifests/head.json</code> (<code>If-None-Match</code>); returns <code>true</code> on new generation.</td>
+              </tr>
+              <tr>
+                <th><code>index.compact()</code></th>
+                <td data-label="Returns"><code>CompactResult</code></td>
+                <td data-label="Behavior">Merges base + deltas dropping tombstones, retrains IVF if docs grew &gt; 2×, CAS-swaps, and GCs old objects.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3><code>SearchQuery</code> Fields</h3>
+        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="sq-caption">
+          <table>
+            <caption id="sq-caption" class="sr-only">SearchQuery parameters</caption>
+            <thead>
+              <tr>
+                <th>Field</th>
+                <th>Type</th>
+                <th>Default</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th><code>text</code></th>
+                <td data-label="Type"><code>string?</code></td>
+                <td data-label="Default"><code>undefined</code></td>
+                <td data-label="Description">BM25F keyword query tokenized with Unicode word boundaries.</td>
+              </tr>
+              <tr>
+                <th><code>vector</code></th>
+                <td data-label="Type"><code>Float32Array | number[]?</code></td>
+                <td data-label="Default"><code>undefined</code></td>
+                <td data-label="Description">Query embedding matching <code>format.json</code> dimensions.</td>
+              </tr>
+              <tr>
+                <th><code>filter</code></th>
+                <td data-label="Type"><code>Record&lt;string, unknown&gt;?</code></td>
+                <td data-label="Default"><code>undefined</code></td>
+                <td data-label="Description">Supports equality, <code>$in</code>, <code>$ne</code>, <code>$gte</code>, <code>$gt</code>, <code>$lte</code>, <code>$lt</code>, <code>$and</code>, and <code>$or</code>.</td>
+              </tr>
+              <tr>
+                <th><code>topK</code></th>
+                <td data-label="Type"><code>number</code></td>
+                <td data-label="Default"><code>10</code></td>
+                <td data-label="Description">Maximum number of fused hits to hydrate and return.</td>
+              </tr>
+              <tr>
+                <th><code>nprobe</code></th>
+                <td data-label="Type"><code>number</code></td>
+                <td data-label="Default"><code>8</code></td>
+                <td data-label="Description">Number of nearest IVF clusters to fetch per segment.</td>
+              </tr>
+              <tr>
+                <th><code>fusion</code></th>
+                <td data-label="Type"><code>Rrf | Weighted</code></td>
+                <td data-label="Default"><code>{ mode: "rrf", k: 60 }</code></td>
+                <td data-label="Description">Reciprocal Rank Fusion (<code>k</code>) or normalized weighted sum (<code>alpha</code>).</td>
+              </tr>
+              <tr>
+                <th><code>includeMetadata</code></th>
+                <td data-label="Type"><code>boolean</code></td>
+                <td data-label="Default"><code>true</code></td>
+                <td data-label="Description">Include stored JSON metadata objects in each returned <code>SearchHit</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="runtimes" class="doc-section" tabindex="-1">
+        <h2>Runtime &amp; Deployment Guides</h2>
+        <h3>Cloudflare Workers + R2 Binding</h3>
+        <p>The <code>@buckseek/wasm</code> bundle stays under 400 KB gzipped and invokes <code>env.BUCKET.get(key, { range: { offset, length } })</code> directly inside Cloudflare's network. Directories and IVF centroids stay warm in isolate memory across requests.</p>
+        <div class="code-panel">
+          <div class="code-header">
+            <span>examples/cloudflare-worker-rag/wrangler.jsonc</span>
+            <button type="button" class="copy-btn" data-copy>Copy</button>
+          </div>
+          <pre><code>{
+  "name": "buckseek-rag-worker",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-01-01",
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "buckseek-rag-index"
+    }
+  ]
+}</code></pre>
+        </div>
+
+        <h3>AWS S3 / MinIO / Static HTTP CDN</h3>
+        <ul>
+          <li><strong>S3 &amp; MinIO:</strong> Enable feature <code>s3</code> on <code>buckseek-storage</code> to use <code>ObjectStoreBackend</code> (<code>object_store</code> crate) with <code>PutMode::Create</code> and <code>PutMode::Update</code> conditional writes.</li>
+          <li><strong>Read-only HTTP CDN:</strong> Enable feature <code>http</code> to query any static bucket or CDN serving HTTP <code>Range: bytes=start-end</code> with <code>is_read_only() == true</code>.</li>
+        </ul>
+      </section>
+
+      <section id="local-dev" class="doc-section" tabindex="-1">
+        <h2>Local Dev &amp; Testing Workflow</h2>
+        <p>Start a local MinIO instance for S3 integration testing, or run every unit and integration test directly against the in-memory ETag-CAS store.</p>
+        <div class="code-panel">
+          <div class="code-header">
+            <span>MinIO + full verification suite</span>
+            <button type="button" class="copy-btn" data-copy>Copy</button>
+          </div>
+          <pre><code># Optional local S3/MinIO endpoint
+docker run -d --name buckseek-minio -p 9000:9000 \
+  -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
+  quay.io/minio/minio server /data
+
+export BUCKSEEK_TEST_ENDPOINT="http://127.0.0.1:9000"
+export BUCKSEEK_TEST_BUCKET="buckseek-dev"
+export AWS_ACCESS_KEY_ID="minioadmin"
+export AWS_SECRET_ACCESS_KEY="minioadmin"
+
+# Core + WASM target check + benchmarks
+cargo test --workspace
+cargo check --target wasm32-unknown-unknown -p buckseek-core -p buckseek-storage -p buckseek-index -p buckseek-query -p buckseek-wasm
+cargo bench -p buckseek-core --no-run
+
+# SDK suites
+pnpm --filter buckseek test
+cd bindings/go &amp;&amp; go test -v ./...
+PYTHONPATH=bindings/python/python pytest bindings/python/tests -v</code></pre>
+        </div>
+      </section>
+
+      <section id="errors" class="doc-section" tabindex="-1">
+        <h2>Error Handling</h2>
+        <p>All runtimes surface the same canonical error code strings on <code>BuckseekError</code>.</p>
+        <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="err-caption">
+          <table>
+            <caption id="err-caption" class="sr-only">Buckseek error taxonomy</caption>
+            <thead>
+              <tr>
+                <th>Code</th>
+                <th>Meaning</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th><code>ERR_DIMENSION_MISMATCH</code></th>
+                <td data-label="Meaning">Query or document vector length does not match <code>format.json</code>.</td>
+              </tr>
+              <tr>
+                <th><code>ERR_CAS_CONFLICT</code></th>
+                <td data-label="Meaning">Manifest <code>If-Match</code> retry budget exhausted under heavy concurrent writes.</td>
+              </tr>
+              <tr>
+                <th><code>ERR_CORRUPT_BLOCK</code></th>
+                <td data-label="Meaning">CRC-32C checksum mismatch on a fetched <code>.bidx</code>, <code>.cbook</code>, or <code>.tomb</code> range.</td>
+              </tr>
+              <tr>
+                <th><code>ERR_READ_ONLY</code></th>
+                <td data-label="Meaning">Write operation attempted against a <code>readOnly</code> or HTTP-only index.</td>
+              </tr>
+              <tr>
+                <th><code>ERR_STORAGE</code></th>
+                <td data-label="Meaning">Underlying S3, R2, or HTTP transport error.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="specs" class="doc-section" tabindex="-1">
+        <h2>Architecture &amp; Specification Links</h2>
+        <p>Full engineering specifications live under <code>docs/</code> in the repository.</p>
+        <div class="spec-links">
+          <a class="spec-link" href="https://github.com/berkormanli/buckseek/blob/main/docs/wire-format-v1.md" target="_blank" rel="noopener noreferrer">
+            <strong>Wire Format v1 ↗</strong>
+            <span>Bucket layout, .bidx sections, manifests, and CAS rules.</span>
+          </a>
+          <a class="spec-link" href="https://github.com/berkormanli/buckseek/blob/main/docs/architecture.md" target="_blank" rel="noopener noreferrer">
+            <strong>System Architecture ↗</strong>
+            <span>Crate boundaries, 2-RTT pipeline, coalescing, and Workers model.</span>
+          </a>
+          <a class="spec-link" href="https://github.com/berkormanli/buckseek/blob/main/docs/api-reference.md" target="_blank" rel="noopener noreferrer">
+            <strong>API Reference ↗</strong>
+            <span>Unified cross-language contract for TS, Rust, Python, and Go.</span>
+          </a>
+          <a class="spec-link" href="https://github.com/berkormanli/buckseek/blob/main/docs/development-guide.md" target="_blank" rel="noopener noreferrer">
+            <strong>Development Guide ↗</strong>
+            <span>Toolchain setup, MinIO testing, and request-count budgets.</span>
+          </a>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>Buckseek · MIT OR Apache-2.0 · Wire Format v1</span>
+      <div class="footer-links">
+        <a href="index.html">Overview</a>
+        <a href="docs.html">Docs</a>
+        <a href="https://github.com/berkormanli/buckseek" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

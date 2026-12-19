@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Buckseek Brand Presentation Board</title>
+<style>
+  :root { --bg: #F7F6F2; --fg: #111111; --muted: #52525B; --surface: #FFFFFF; --border: #D4D4D8; }
+  :root[data-theme="dark"] { --bg: #0D1117; --fg: #F4F4F5; --muted: #9CA3AF; --surface: #131922; --border: #262C36; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--fg); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif; padding: 40px 24px 64px; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); padding-bottom: 18px; margin-bottom: 32px; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 24px; letter-spacing: -0.02em; }
+  button { background: var(--surface); color: var(--fg); border: 1px solid var(--border); padding: 8px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 24px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 24px; display: flex; flex-direction: column; gap: 14px; align-items: center; }
+  .card span { font-family: ui-monospace, monospace; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+  .card img { max-width: 100%; height: auto; display: block; }
+  .og img { width: 100%; border-radius: 6px; border: 1px solid var(--border); }
+  .only-dark { display: none; }
+  :root[data-theme="dark"] .only-light { display: none; }
+  :root[data-theme="dark"] .only-dark { display: block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>buckseek — Swiss Monochrome Brand Board</h1>
+      <p style="color:var(--muted);font-size:14px;margin-top:4px">Concept A (Aperture Bucket) · Outlined vector wordmark (Instrument Sans Bold)</p>
+    </div>
+    <button id="toggle" type="button">Switch to Dark Surface</button>
+  </header>
+  <div class="grid">
+    <div class="card"><span>Horizontal Lockup</span><img class="only-light" src="../lockup/svg/buckseek-lockup-color.svg" alt="Buckseek lockup light"><img class="only-dark" src="../lockup/svg/buckseek-lockup-color-dark.svg" alt="Buckseek lockup dark"></div>
+    <div class="card"><span>Standalone Symbol</span><img class="only-light" src="../symbol/svg/buckseek-symbol-color.svg" width="96" alt="Buckseek symbol light"><img class="only-dark" src="../symbol/svg/buckseek-symbol-color-dark.svg" width="96" alt="Buckseek symbol dark"></div>
+    <div class="card"><span>Wordmark</span><img class="only-light" src="../wordmark/svg/buckseek-wordmark-color.svg" alt="Buckseek wordmark light"><img class="only-dark" src="../wordmark/svg/buckseek-wordmark-color-dark.svg" alt="Buckseek wordmark dark"></div>
+  </div>
+  <div class="grid">
+    <div class="card"><span>App Icon Dark</span><img src="../app-icon/png/buckseek-app-icon-dark-512.png" width="128" alt="App icon dark"></div>
+    <div class="card"><span>App Icon Light</span><img src="../app-icon/png/buckseek-app-icon-light-512.png" width="128" alt="App icon light"></div>
+    <div class="card"><span>Avatar Dark</span><img src="../app-icon/png/buckseek-avatar-dark-512.png" width="128" alt="Avatar dark"></div>
+    <div class="card"><span>Avatar Light</span><img src="../app-icon/png/buckseek-avatar-light-512.png" width="128" alt="Avatar light"></div>
+  </div>
+  <div class="grid og">
+    <div class="card"><span>Social Preview (Dark 1280×640)</span><img src="../social/buckseek-og-dark.png" alt="Social preview dark"></div>
+    <div class="card"><span>Social Preview (Light 1280×640)</span><img src="../social/buckseek-og-light.png" alt="Social preview light"></div>
+  </div>
+</div>
+<script>
+const btn = document.getElementById("toggle");
+btn.addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme === "dark";
+  document.documentElement.dataset.theme = dark ? "light" : "dark";
+  btn.textContent = dark ? "Switch to Dark Surface" : "Switch to Light Surface";
+});
+</script>
+</body>
+</html>

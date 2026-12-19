@@ -1,0 +1,28 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  examples/cloudflare-worker-rag:
+    dependencies:
+      buckseek:
+        specifier: workspace:*
+        version: link:../../packages/buckseek
+
+  packages/buckseek:
+    dependencies:
+      '@buckseek/native':
+        specifier: workspace:*
+        version: link:../native
+      '@buckseek/wasm':
+        specifier: workspace:*
+        version: link:../wasm
+
+  packages/native: {}
+
+  packages/wasm: {}

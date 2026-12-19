@@ -1,0 +1,15 @@
+{
+  "name": "@buckseek/native",
+  "version": "0.1.0",
+  "description": "Buckseek native NAPI-RS addon for Node, Bun, and Deno",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "scripts": {
+    "build": "cargo build --release -p buckseek-napi && node ./stage.mjs"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "*.node"
+  ]
+}

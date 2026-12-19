@@ -1,0 +1,16 @@
+[package]
+name = "buckseek-python"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "_buckseek"
+crate-type = ["cdylib"]
+
+[dependencies]
+buckseek = { path = "../../crates/buckseek", features = ["s3", "http"] }
+buckseek-core = { path = "../../crates/buckseek-core" }
+pyo3 = { version = "0.22", features = ["extension-module"] }
+serde_json = "1.0"
+tokio = { version = "1.40", features = ["rt-multi-thread", "sync"] }
